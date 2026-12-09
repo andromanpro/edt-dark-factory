@@ -279,6 +279,7 @@ public class ToolRegistry {
         defaults.add(new GlobTool());
         defaults.add(new WorkspaceImportProjectTool());
         defaults.add(new WorkspaceRemoveProjectTool());
+        defaults.add(new WorkspaceCloseProjectTool());
         defaults.add(new WorkspaceProjectReferencesTool());
         defaults.add(new WorkspaceProjectFamilyTool());
         defaults.add(new CleanProjectTool());

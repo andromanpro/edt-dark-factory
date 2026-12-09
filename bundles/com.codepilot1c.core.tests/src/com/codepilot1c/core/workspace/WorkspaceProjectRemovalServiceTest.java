@@ -15,6 +15,7 @@ public class WorkspaceProjectRemovalServiceTest {
     private static class Fixture {
         final Path directory;
         boolean registered = true;
+        boolean open = true;
         boolean expireWhileWaitingForRule;
         boolean ignoreMonitorWhileWaitingForRule;
         boolean workspaceRuleHeld;
@@ -22,6 +23,8 @@ public class WorkspaceProjectRemovalServiceTest {
         int staleNativeReads;
         int nativeReads;
         int deleted;
+        int closed;
+        Object schedulingRule;
         final AtomicLong nanoTime = new AtomicLong();
         List<String> blockers = List.of();
         IProject[] referring = new IProject[0];
@@ -36,7 +39,9 @@ public class WorkspaceProjectRemovalServiceTest {
             project = (IProject) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{IProject.class},
                     (proxy, method, args) -> switch (method.getName()) {
                         case "getName" -> "TemporaryProject";
-                        case "exists", "isOpen" -> registered;
+                        case "exists" -> registered;
+                        case "isOpen" -> open && registered;
+                        case "close" -> { closed++; open=false; yield null; }
                         case "getLocation" -> org.eclipse.core.runtime.Path.fromOSString(directory.toString());
                         case "getReferencingProjects" -> referring;
                         case "delete" -> { assertEquals(Boolean.FALSE,args[0]); assertEquals(Boolean.FALSE,args[1]);
@@ -47,11 +52,19 @@ public class WorkspaceProjectRemovalServiceTest {
                     });
             IWorkspaceRoot root=(IWorkspaceRoot) Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{IWorkspaceRoot.class},
                     (proxy,method,args) -> method.getName().equals("getProject") ? project : null);
+            IResourceRuleFactory rules = (IResourceRuleFactory) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{IResourceRuleFactory.class}, (proxy,method,args) -> {
+                        assertEquals("modifyRule",method.getName());
+                        assertSame(project,args[0]);
+                        return project;
+                    });
             workspace=(IWorkspace) Proxy.newProxyInstance(getClass().getClassLoader(),new Class<?>[]{IWorkspace.class},
                     (proxy,method,args) -> switch(method.getName()) {
                         case "getRoot" -> root;
+                        case "getRuleFactory" -> rules;
                         case "validateName" -> args[0].equals("TemporaryProject") ? Status.OK_STATUS : Status.CANCEL_STATUS;
                         case "run" -> {
+                            schedulingRule = args[1];
                             IProgressMonitor monitor = (IProgressMonitor) args[3];
                             if (expireWhileWaitingForRule) {
                                 nanoTime.addAndGet(TimeUnit.SECONDS.toNanos(11));
@@ -72,7 +85,7 @@ public class WorkspaceProjectRemovalServiceTest {
             service=new WorkspaceProjectRemovalService(nanoTime::get, checked -> {
                 assertSame(project, checked);
                 assertFalse(workspaceRuleHeld);
-                assertFalse(registered);
+                assertFalse(registered && open);
                 nativeReads++;
                 if (expireNativeWait) {
                     nanoTime.addAndGet(TimeUnit.SECONDS.toNanos(11));
@@ -81,6 +94,10 @@ public class WorkspaceProjectRemovalServiceTest {
                 return nativeReads <= staleNativeReads;
             }) {
                 @Override protected List<String> additionalBlockers(IProject p) { return blockers; }
+                @Override protected List<String> additionalBlockers(IProject p, boolean openDependentsOnly) {
+                    assertTrue(openDependentsOnly);
+                    return blockers;
+                }
             };
         }
     }
@@ -170,4 +187,70 @@ public class WorkspaceProjectRemovalServiceTest {
         }
         assertEquals(0,f.deleted);
     }
+
+    @Test public void closeUsesProjectRuleAndRetainsRegistrationAndAllSourceFiles() throws Exception {
+        Fixture f = new Fixture();
+        var preview = f.service.close(f.workspace,"TemporaryProject",true,null);
+        assertTrue(preview.canClose());
+        assertTrue(preview.open());
+        assertEquals(0, f.closed);
+
+        var result = f.service.close(f.workspace,"TemporaryProject",false,preview.location());
+        assertEquals("closed", result.status());
+        assertTrue(result.registered());
+        assertFalse(result.open());
+        assertTrue(result.sourceFilesPreserved());
+        assertSame(f.project, f.schedulingRule);
+        assertEquals(1, f.closed);
+        assertEquals(0, f.deleted);
+        assertEquals("source retained", Files.readString(f.directory.resolve("source.bsl")));
+    }
+
+    @Test public void closeIsIdempotentWhenProjectIsAlreadyClosed() throws Exception {
+        Fixture f = new Fixture();
+        f.open = false;
+        var result = f.service.close(f.workspace,"TemporaryProject",false,null);
+        assertEquals("already_closed", result.status());
+        assertTrue(result.registered());
+        assertEquals(0, f.closed);
+    }
+
+    @Test public void closeRefusesMissingPreviewPathAndDirtyEditor() throws Exception {
+        Fixture f = new Fixture();
+        assertThrows(IllegalArgumentException.class,
+                () -> f.service.close(f.workspace,"TemporaryProject",false,null));
+        f.blockers = List.of("Unsaved editor: source.bsl");
+        assertFalse(f.service.close(f.workspace,"TemporaryProject",true,null).canClose());
+        assertThrows(IllegalStateException.class,
+                () -> f.service.close(f.workspace,"TemporaryProject",false,f.directory.toString()));
+        assertEquals(0, f.closed);
+    }
+
+    @Test public void onlyOpenDependentsBlockClosure() throws Exception {
+        Fixture f = new Fixture();
+        var dependentOpen = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var dependent = (IProject) Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{IProject.class}, (proxy,method,args) -> switch(method.getName()) {
+                    case "exists" -> true;
+                    case "isOpen" -> dependentOpen.get();
+                    case "getName" -> "DependentExtension";
+                    default -> null;
+                });
+        f.referring = new IProject[]{dependent};
+        assertFalse(f.service.close(f.workspace,"TemporaryProject",true,null).canClose());
+        dependentOpen.set(false);
+        assertTrue(f.service.close(f.workspace,"TemporaryProject",true,null).canClose());
+        assertFalse(f.service.remove(f.workspace,"TemporaryProject",true,null).canRemove());
+    }
+
+    @Test public void expiredAdmissionDoesNotCloseTheProject() throws Exception {
+        Fixture f = new Fixture();
+        f.expireWhileWaitingForRule = true;
+        f.ignoreMonitorWhileWaitingForRule = true;
+        assertThrows(IllegalStateException.class,
+                () -> f.service.close(f.workspace,"TemporaryProject",false,f.directory.toString()));
+        assertTrue(f.open);
+        assertEquals(0, f.closed);
+    }
+
 }

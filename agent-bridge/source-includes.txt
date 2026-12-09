@@ -1274,6 +1274,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/workspace/YaxunitPro
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/SourceReceiptMetricsSink.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/workspace/WorkspaceProjectRemovalService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/workspace/WorkspaceRemoveProjectTool.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/workspace/WorkspaceCloseProjectTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/metadata/ConfigurationRootResolver.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/workspace/WorkspaceProjectReferencesService.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/workspace/WorkspaceProjectReferencesTool.java
