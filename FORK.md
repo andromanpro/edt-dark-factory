@@ -8,4 +8,4 @@ Dark Factory основана на [EDT Agent Bridge](https://github.com/Nspecti
 - [Контекст задания](agent-bridge/WORKER-CONTEXT.md)
 - [Доставка и проверка](agent-bridge/WORKER-DELIVERY.md)
 - [Очередь Jira](agent-bridge/jira.md) и [очередь Блатеро](agent-bridge/blatero.md)
-- [Релиз 1.4.0.20261208-workflow03](https://github.com/andromanpro/codepilot1c-edt/releases/tag/v1.4.0.20261208-workflow03)
+- [Релиз 1.4.0.20261208-workflow03](https://github.com/andromanpro/edt-dark-factory/releases/tag/v1.4.0.20261208-workflow03)
