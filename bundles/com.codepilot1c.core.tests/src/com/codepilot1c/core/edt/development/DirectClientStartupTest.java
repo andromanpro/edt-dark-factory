@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.codepilot1c.core.edt.development;
 import org.junit.Test;import static org.junit.Assert.*;import java.util.*;import java.util.concurrent.atomic.*;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
+import com.codepilot1c.core.tools.workspace.BackgroundJobRegistry;
+
 public class DirectClientStartupTest {
+ @Rule public TemporaryFolder temp = new TemporaryFolder();
+
  Map<String,Object> waiting(){return Map.of("success",false,"state","condition_timeout","outcome_unknown",false,"action_dispatched",false);}
  @Test public void lateWindowIsObservedAgainWithoutLaunchingAnotherClient()throws Exception{var probes=new AtomicInteger();var verify=new AtomicInteger();var clock=new AtomicLong();var r=DirectClientStartup.await(ms->{assertTrue(ms<=10000);return probes.incrementAndGet()==1?waiting():Map.of("success",true);},verify::incrementAndGet,10,()->clock.getAndAdd(1000000));assertEquals(true,r.get("ready"));assertEquals(2,probes.get());assertEquals(3,verify.get());}
  @Test public void coldStartupReceivesWholeRemainingBudget()throws Exception{var budget=new AtomicInteger();var r=DirectClientStartup.await(ms->{budget.set(ms);return Map.of("success",true);},()->{},90,System::nanoTime);assertTrue(budget.get()>80000);assertTrue(budget.get()<=90000);assertEquals(true,r.get("ready"));}
@@ -21,4 +29,39 @@ public class DirectClientStartupTest {
  }
  @Test public void bindingOrProcessChangeAbortsBeforeAnotherRead()throws Exception{var calls=new AtomicInteger();try{DirectClientStartup.await(ms->{calls.incrementAndGet();return Map.of("success",true);},()->{throw new IllegalStateException("changed");},10,System::nanoTime);fail();}catch(IllegalStateException expected){}assertEquals(0,calls.get());}
  @Test public void timeoutAndClientKindAreExplicitAndBounded(){assertEquals(90,DirectClientStartup.timeout(Map.of()));assertEquals("thin",DirectClientStartup.kind(Map.of()));assertEquals("thick",DirectClientStartup.kind(Map.of("client_kind","thick")));for(Object value:List.of(0,9,181,10.5,"bad")){try{DirectClientStartup.timeout(Map.of("readiness_timeout_s",value));fail();}catch(IllegalArgumentException expected){}}try{DirectClientStartup.kind(Map.of("client_kind","auto"));fail();}catch(IllegalArgumentException expected){}}
+
+ @Test public void observesPreflightBeforeCreatingAClientReceipt() throws Exception {
+  var root = temp.newFolder().toPath();
+  var service = new DirectTestClientService(root);
+  var snapshot = new AtomicReference<Map<String, Object>>();
+  var job = new BackgroundJobRegistry.ProgressContext("test-job", snapshot::set);
+  String id;
+  try (var progress = new DirectTestClientService.StartProgress(root, job)) {
+   progress.phase("checking_binding", false);
+   id = (String) snapshot.get().get("client_id");
+   assertEquals("test-job", service.status(id).get("job_id"));
+   assertEquals("checking_binding", service.status(id).get("startup_phase"));
+   assertEquals(false, service.status(id).get("process_started"));
+   assertFalse(Files.exists(root.resolve(id)));
+
+   progress.phase("selecting_python", false);
+   assertEquals(id, snapshot.get().get("client_id"));
+   assertEquals("selecting_python", service.status(id).get("startup_phase"));
+  }
+  assertThrows(NoSuchFileException.class, () -> service.status(id));
+ }
+
+ @Test public void terminalProgressKeepsTheLastStageAndDoesNotGuessDispatchOutcome() throws Exception {
+  var root = temp.newFolder().toPath();
+  var snapshot = new AtomicReference<Map<String, Object>>();
+  var job = new BackgroundJobRegistry.ProgressContext("test-job", snapshot::set);
+  try (var progress = new DirectTestClientService.StartProgress(root, job)) {
+   progress.phase("launching_process", null);
+   progress.failed();
+   assertEquals("failed", snapshot.get().get("stage"));
+   assertEquals("launching_process", snapshot.get().get("last_startup_phase"));
+   assertEquals("dispatching", snapshot.get().get("process_launch_state"));
+   assertFalse(snapshot.get().containsKey("process_started"));
+  }
+ }
 }

@@ -127,6 +127,11 @@
 
 `edt_infobase_bind` принимает UUID из EDT, а не произвольный путь:
 
+Если список запуска 1С изменился при открытой EDT, вызовите
+`edt_infobase_bind` с `{"action":"refresh"}`. Дождитесь `DONE` и
+`result.state="refreshed"` через `edt_operation_status`. Затем выполните
+`action=list` и найдите запись по имени или UUID.
+
 1. `action=list` — найти регистрацию (фильтр имени, страницы).
 2. `action=preview`, `project`, `base_uuid` — получить снимок и `preview_sha256`.
 3. `action=apply`, те же аргументы и `expected_preview_sha256` — применить
@@ -174,6 +179,15 @@ YAxUnit без `async` возвращает результат тем же сп�
 со значением `server`, `client`, `client_server` или `server_call`. Предварительная
 проверка покажет итоговые флаги. При ручных флагах подсказка по стандарту 469
 появляется в `checks`. Явный конфликт с выбранным типом отклоняется до записи.
+
+## Запуск TestClient
+
+После `edt_test_client(action=start)` используйте `edt_operation_status(job_id)`.
+В `progress` появятся `client_id`, этап `stage` и время его начала
+`phase_started_at_ms`. С этим идентификатором можно вызвать
+`edt_test_client(action=status)` ещё до запуска процесса. При отказе
+`last_startup_phase` показывает, на какой проверке он произошёл. Готовность
+к работе подтверждает терминальный результат задания и состояние клиента.
 
 ## Закрытие проекта
 

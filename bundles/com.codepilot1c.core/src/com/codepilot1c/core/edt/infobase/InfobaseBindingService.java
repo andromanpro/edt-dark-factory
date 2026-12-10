@@ -9,6 +9,9 @@ import com.google.gson.*;
 /** Durable association-only claims. An interrupted SDK change is never automatically repeated. */
 public final class InfobaseBindingService {
     public interface Gateway {
+        default void refreshRegistrations() throws Exception {
+            throw new UnsupportedOperationException("Registration refresh unavailable");
+        }
         Map<String,Object> describe(String project,String uuid)throws Exception;
         List<Map<String,Object>> list(String filter,int offset,int limit)throws Exception;
         Map<String,Object> bind(String project,String uuid,Map<String,Object> expected,boolean primary)throws Exception;
@@ -60,6 +63,13 @@ public final class InfobaseBindingService {
         }
     }
     private static Object canonical(Object v){if(v instanceof Map<?,?> m){var sorted=new TreeMap<String,Object>();m.forEach((k,x)->sorted.put(String.valueOf(k),canonical(x)));return sorted;}if(v instanceof List<?> l)return l.stream().map(InfobaseBindingService::canonical).toList();return v;}
+    public Map<String, Object> refreshRegistrations() throws Exception {
+        synchronized (CLAIM_LOCK) {
+            gateway.refreshRegistrations();
+            return Map.of(STATE, "refreshed", DATABASE_STARTED, false, CONFIGURATION_UPDATED, false);
+        }
+    }
+
     public Map<String,Object> preview(Map<String,Object>a)throws Exception{
         var args = request(a);
         synchronized (CLAIM_LOCK) {
@@ -106,7 +116,10 @@ public final class InfobaseBindingService {
         if (filter == null || filter.length() > 128 || offset < 0 || limit < 1 || limit > 50) {
             throw new IllegalArgumentException("Invalid inventory pagination");
         }
-        var all = gateway.list(filter, offset, limit);
+        List<Map<String, Object>> all;
+        synchronized (CLAIM_LOCK) {
+            all = gateway.list(filter, offset, limit);
+        }
         var page = all.stream().skip(offset).limit(limit).toList();
         return Map.of("bases", page, "total", all.size(), "has_more", (long) offset + page.size() < all.size(),
                 CONFIGURATION_UPDATED, false, DATABASE_STARTED, false);
