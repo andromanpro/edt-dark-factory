@@ -298,7 +298,7 @@ public class EditFileTool extends AbstractTool {
                 LOG.error("edit_file: ошибка редактирования %s: %s", pathStr, e.getMessage()); //$NON-NLS-1$
                 return ToolResult.failure("Error editing file: " + e.getMessage()); //$NON-NLS-1$
             }
-        });
+        }).thenCompose(result -> BslPostWriteDiagnostics.afterWrite(result, context));
     }
 
     /** Appends a warning block to a successful result, preserving type and structured data. */

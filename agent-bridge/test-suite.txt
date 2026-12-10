@@ -35,6 +35,7 @@ com.codepilot1c.core.edt.infobase.InfobasePathsTest
 com.codepilot1c.core.edt.runtime.EdtFullReloadTest
 com.codepilot1c.core.tools.ToolLoggerSensitiveResultTest
 com.codepilot1c.core.tools.ToolExecutionServiceSensitiveTraceTest
+com.codepilot1c.core.tools.file.BslPostWriteDiagnosticsTest
 com.codepilot1c.core.edt.infobase.ProjectFromApplicationPolicyTest
 com.codepilot1c.core.edt.infobase.InfobaseLifecycleStateTest
 com.codepilot1c.core.edt.infobase.ServerInfobaseProvisionTest

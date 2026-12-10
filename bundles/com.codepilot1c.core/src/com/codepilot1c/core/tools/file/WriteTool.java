@@ -176,7 +176,7 @@ public class WriteTool extends AbstractTool {
                 logError("Ошибка создания файла", e);
                 return ToolResult.failure("Ошибка записи файла: " + e.getMessage());
             }
-        });
+        }).thenCompose(result -> BslPostWriteDiagnostics.afterWrite(result, context));
     }
 
     /**

@@ -967,6 +967,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/external/ExternalGet
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/external/ExternalListObjectsTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/external/ExternalListProjectsTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/external/ExternalManageTool.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/file/BslPostWriteDiagnostics.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/file/EditFileTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/file/InitialFileCreationTracker.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/file/EditResultGuard.java
