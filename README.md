@@ -1,15 +1,15 @@
 # EDT Dark Factory
 
-**ИИ-агент получает задачу на 1С, вносит изменения в EDT, проверяет их в тестовой базе и возвращает результат в карточку.**
+**Плагин с открытым кодом для 1С:EDT.** ИИ-агент получает задачу, вносит изменения в проект, проверяет их в тестовой базе и возвращает результат в карточку.
 
 [![Скачать выпуск](https://img.shields.io/badge/Скачать-EDT_Dark_Factory-087f8c?style=for-the-badge&logo=github)](https://github.com/andromanpro/edt-dark-factory/releases/latest)
 [![EDT 2026.2.2+21](https://img.shields.io/badge/EDT-2026.2.2%2B21-255971?style=for-the-badge)](#установка)
 [![Windows x64, Java 25](https://img.shields.io/badge/Windows_x64-Java_25-35445b?style=for-the-badge)](#установка)
 [![AGPL-3.0](https://img.shields.io/badge/Лицензия-AGPL--3.0-515760?style=for-the-badge)](LICENSE)
 
-![EDT Dark Factory. Ночной цех со станциями разработки, проверки и поставки](docs/media/factory-cover.png)
+[Установка](#установка) · [Демо без EDT](#кабинет-аналитика) · [Подключение агента](#подключение-агента) · [Исходники и сборка](agent-bridge/README.md)
 
-[Быстрый старт](#установка) · [Кабинет аналитика](#кабинет-аналитика) · [Подключение агента](#подключение-агента) · [Исходники и сборка](agent-bridge/README.md)
+![EDT Dark Factory. Ночной цех со станциями разработки, проверки и поставки](docs/media/factory-cover.png)
 
 ## Как проходит задача
 
@@ -35,7 +35,7 @@
 
 ![Три снимка кабинета. Постановка задачи, уточнение правил НДС и приёмка с двумя результатами](docs/media/cabinet-case-file.png)
 
-Чтобы открыть демо, скачайте полный комплект, распакуйте его и откройте `cabinet/dist/index.html`. Демо хранит учебные карточки в браузере.
+Чтобы посмотреть демо в браузере, скачайте [полный комплект со страницы выпуска](https://github.com/andromanpro/edt-dark-factory/releases/latest), распакуйте его и откройте `cabinet/dist/index.html`. Для этого достаточно браузера. Учебные карточки сохраняются локально.
 
 <details>
 <summary>Пример проверки в 1С. Куда пропала команда печати</summary>
