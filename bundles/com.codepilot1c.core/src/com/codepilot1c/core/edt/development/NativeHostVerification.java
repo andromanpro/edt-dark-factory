@@ -4,6 +4,19 @@ import java.util.Map;
 /** Verification cannot be transferred across bases or inferred from a queued/unknown request. */
 final class NativeHostVerification {
     private NativeHostVerification(){}
+
+    /** Direct host calls initially select the current target. Unified preparations must keep their original binding. */
+    static void validatePreparationTarget(Map<String,Object> request, String baseUuid, String identity) {
+        if (!request.containsKey("expected_base_uuid") && !request.containsKey("expected_base_identity_sha256")) {
+            return;
+        }
+        if (baseUuid == null || baseUuid.isBlank() || identity == null || !identity.matches("[0-9a-f]{64}")
+                || !baseUuid.equals(request.get("expected_base_uuid"))
+                || !identity.equals(request.get("expected_base_identity_sha256"))) {
+            throw new IllegalStateException("Native preparation target changed before conversion");
+        }
+    }
+
     static void requireSameBase(String uuid,String identity,Map<String,Object> target){
         if(uuid==null||uuid.isBlank()||identity==null||identity.isBlank()||!uuid.equals(target.get("base_uuid"))||!identity.equals(target.get("base_identity_sha256")))throw new IllegalArgumentException("Cleanup verifier belongs to another base or lacks identity proof");
     }

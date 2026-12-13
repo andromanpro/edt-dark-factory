@@ -8,7 +8,12 @@ public class RuntimePreparationServiceTest {
  static final String UUID="11111111-1111-4111-8111-111111111111";
  class Fake implements RuntimePreparationService.Backend {
   int starts,envs,hosts,hostStarts;boolean refreshReady;int refreshes;boolean sync=true,extensionSync,connected=true,failAfterReserve,borrowed,changeDuringPython,nativeConnected;String branch="one",base=UUID;CountDownLatch entered=new CountDownLatch(1),gate=new CountDownLatch(0);List<String> cleaned=new ArrayList<>();boolean failCleanup;Map<String,Object> clientRequest;
-  public Map<String,Object> binding(String p){return Map.of("project",p,"base_uuid",base,"configuration_synchronized",sync,"context",branch);}
+  String identity = "b".repeat(64);
+  String observedUuid = UUID;
+  String observedIdentity = identity;
+  Map<String,Object> hostRequest;
+  public Map<String,Object> binding(String p){return Map.of("project",p,"base_uuid",base,
+    "target_identity_sha256",identity,"configuration_synchronized",sync,"context",branch);}
   public Map<String,Object> binding(Map<String,Object> request){
    if(!request.containsKey("extension_project"))return binding((String)request.get("project"));
    return Map.of("project",request.get("project"),"base_uuid",base,"configuration_synchronized",extensionSync,"context",branch);
@@ -18,7 +23,14 @@ public class RuntimePreparationServiceTest {
   public Map<String,Object> environment(){return borrowed?Map.of("ready",true,"environment_id","env"):Map.of("ready",false,"state","needs_setup");}
   public Map<String,Object> prepareEnvironment(Consumer<String> r){envs++;r.accept("env");if(changeDuringPython)branch="two";return Map.of("ready",true,"environment_id","env","created",true);}
   public Map<String,Object> startClient(Map<String,Object> p,String e,Consumer<String> r)throws Exception{starts++;clientRequest=Map.copyOf(p);r.accept("client");entered.countDown();gate.await(10,TimeUnit.SECONDS);if(failAfterReserve)throw new IllegalStateException("partial start");return Map.of("client_id","client");}
-  public Map<String,Object> prepareHost(Map<String,Object>a,Consumer<String> r){assertEquals("external",a.get("mode"));hosts++;r.accept("host");return Map.of("host_id","host");}
+  public Map<String,Object> prepareHost(Map<String,Object>a,Consumer<String> r){
+   hostRequest=Map.copyOf(a);
+   assertEquals("external",a.get("mode"));
+   NativeHostVerification.validatePreparationTarget(a, observedUuid, observedIdentity);
+   hosts++;
+   r.accept("host");
+   return Map.of("host_id","host");
+  }
   public void startHost(String h){hostStarts++;}
   public Map<String,Object> ready(String engine,Map<String,Object>a,List<Map<String,Object>>r){return engine.equals("native")?Map.of("ready",nativeConnected,"host_id","host","state","starting"):engine.equals("vanessa")?Map.of("ready",false,"reason","runner_profile_missing"):Map.of("ready",connected,"client_id","client");}
   public Map<String,Object> cleanup(String k,String id){if(failCleanup)throw new IllegalStateException("changed resource");cleaned.add(k);return Map.of("cleaned",true);}
@@ -48,6 +60,32 @@ public class RuntimePreparationServiceTest {
  @Test public void readyClientCannotBeDuplicatedWithAnotherKey()throws Exception{prepare(args());var a=args();a.put("idempotency_key","replacement");try{service.prepare(a);fail();}catch(IllegalStateException expected){}assertEquals(1,backend.starts);}
  @Test public void nativeHelperCanBePlannedAlongsideVerifiedUiClient()throws Exception{prepare(args());var a=args();a.put("idempotency_key","helper");a.put("intent","query");assertEquals("needs_native_package",prepare(a).get("state"));assertEquals(1,backend.starts);}
  @Test public void disconnectedUiCannotAuthorizeAnotherEngine()throws Exception{prepare(args());backend.connected=false;var a=args();a.put("intent","query");a.put("idempotency_key","helper-after-loss");a.put("native_path","C:/native.zip");a.put("expected_native_sha256","a".repeat(64));try{service.prepare(a);fail();}catch(IllegalStateException expected){assertTrue(expected.getMessage().contains("original preparation"));}assertEquals(0,backend.hosts);assertEquals(1,backend.starts);}
+ private Map<String,Object> nativeRequest() {
+  var request = args();
+  request.put("intent", "query");
+  request.put("native_path", "C:/native.zip");
+  request.put("expected_native_sha256", "a".repeat(64));
+  return request;
+ }
+
+ @Test public void doNotReserveHostIfUuidChangesInsidePrepare() throws Exception {
+  backend.observedUuid="22222222-2222-4222-8222-222222222222";
+  backend.nativeConnected=true;
+  assertEquals("blocked",prepare(nativeRequest()).get("state"));
+  assertEquals(UUID,backend.hostRequest.get("expected_base_uuid"));
+  assertEquals(0,backend.hosts);
+  assertEquals(0,backend.hostStarts);
+ }
+
+ @Test public void doNotReserveHostIfAddressChangesWithSameUuid() throws Exception {
+  backend.observedIdentity="c".repeat(64);
+  backend.nativeConnected=true;
+  assertEquals("blocked",prepare(nativeRequest()).get("state"));
+  assertEquals(backend.identity,backend.hostRequest.get("expected_base_identity_sha256"));
+  assertEquals(0,backend.hosts);
+  assertEquals(0,backend.hostStarts);
+ }
+
  @Test public void nativeFirstBecomesDurablyReadyAndAllowsUiAlongside()throws Exception{var a=args();a.put("intent","query");a.put("native_path","C:/native.zip");a.put("expected_native_sha256","a".repeat(64));String id=(String)service.prepare(a).get("preparation_id");for(int i=0;i<300&&!"awaiting_runtime".equals(service.status(id).get("state"));i++)Thread.sleep(10);assertEquals("awaiting_runtime",service.status(id).get("state"));backend.nativeConnected=true;assertEquals(true,service.status(id).get("ready"));var ui=args();ui.put("idempotency_key","ui-after-native");assertEquals(true,prepare(ui).get("ready"));assertEquals(1,backend.hostStarts);assertEquals(1,backend.starts);}
  @Test public void explicitPreparationDependenciesRemainCanonical(){assertEquals(Set.of("edt_infobase_state","edt_infobase_refresh","edt_test_client"),RuntimePreparationService.prepareOperations(Map.of("intent","ui","engine","testclient")));assertTrue(RuntimePreparationService.prepareOperations(Map.of("intent","query")).contains("edt_runtime_host"));}
  @Test public void staleNativeEqualityRefreshesWithoutDatabaseUpdate()throws Exception{backend.sync=false;backend.refreshReady=true;var r=prepare(args());assertEquals(true,r.get("ready"));assertEquals(1,backend.refreshes);assertEquals(1,backend.starts);assertEquals(false,r.get("configuration_updated"));}

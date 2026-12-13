@@ -44,21 +44,32 @@ public final class NativeHostService {
         var gateway=new EdtMetadataGateway();new MetadataProjectReadinessChecker(gateway).ensureReady(gateway.resolveProject(project));
         String expected=RuntimeExecutionPlan.required(a,"expected_native_sha256");if(!fileHash(nativePath).equals(expected))throw new IllegalArgumentException("Native ZIP SHA256 mismatch");
         var base=runtime.resolveDefaultInfobase(project);if(base==null)throw new IllegalStateException("Bind an infobase to the project first");
+        String targetUuid = base.getUuid().toString();
+        String targetAddress = com.codepilot1c.core.edt.infobase.InfobasePaths.hash(
+                com.codepilot1c.core.edt.infobase.InfobasePaths.connectionIdentity(
+                        base.getConnectionString().asConnectionString()));
+        NativeHostVerification.validatePreparationTarget(a, targetUuid, targetAddress);
         String id=UUID.randomUUID().toString().replace("-",""),name="BridgeAgentHost"+id.substring(0,12),external=name+"External";
         Path folder=dir(id);Files.createDirectory(folder);privateFile(folder);
-        JsonObject s=new JsonObject();s.addProperty("host_id",id);s.addProperty("project",project);s.addProperty("mode",mode);s.addProperty("name",name);if(mode.equals("external"))s.addProperty("external_project",external);s.addProperty("base_uuid",base.getUuid().toString());s.addProperty("base_identity_sha256",com.codepilot1c.core.edt.infobase.InfobasePaths.hash(com.codepilot1c.core.edt.infobase.InfobasePaths.connectionIdentity(base.getConnectionString().asConnectionString())));s.addProperty("state","preparing");write(id,s);reserved.accept(id);
+        JsonObject s=new JsonObject();s.addProperty("host_id",id);s.addProperty("project",project);s.addProperty("mode",mode);s.addProperty("name",name);if(mode.equals("external"))s.addProperty("external_project",external);
+        s.addProperty("base_uuid", targetUuid);
+        s.addProperty("base_identity_sha256", targetAddress);
+        s.addProperty("state","preparing");write(id,s);reserved.accept(id);
         try{
             Path archive=folder.resolve("native.zip");Files.copy(nativePath,archive);s.addProperty("native_sha256",expected);
             if(mode.equals("external")){
                 var externalService=new EdtExternalObjectService();
+                baseCheck(s);
                 externalService.createProcessing(new ExternalCreateProcessingRequest(project,external,name,folder.resolve("external-project").toString(),null,name,"Owned temporary runtime host "+id));
                 s.addProperty("external_created",true);write(id,s);
                 createForm(external,"ExternalDataProcessor."+name,true);s.addProperty("external_hash",treeHash(folder.resolve("external-project/src")));write(id,s);
+                baseCheck(s);
                 var artifact=externalService.build(project,external,"ExternalDataProcessor."+name);
                 s.addProperty("artifact_path",Objects.toString(artifact.get("artifact_path")));s.addProperty("artifact_sha256",Objects.toString(artifact.get("artifact_sha256")));
                 s.addProperty("external_hash",treeHash(folder.resolve("external-project/src")));s.addProperty("launch_strategy","external_epf");
             }else{
                 s.addProperty("host_layout_version",2);s.addProperty("launch_strategy","internal_url");
+                baseCheck(s);
                 metadata.createMetadata(new CreateMetadataRequest(project,MetadataKind.DATA_PROCESSOR,name,name,"Owned temporary runtime host "+id,Map.of()));
                 s.addProperty("metadata_created",true);s.addProperty("metadata_hash",treeHash(objectDirectory(project,name)));write(id,s);
                 createForm(project,"DataProcessor."+name,false);

@@ -4,6 +4,22 @@ import static org.junit.Assert.*;
 import org.junit.Test;
 import java.util.Map;
 public class NativeHostVerificationTest {
+    @Test public void initialSelectionMustMatchBothIdentityPartsBeforePreparingAHost() {
+        var address = "a".repeat(64);
+        var expected = Map.<String,Object>of("expected_base_uuid", "source",
+                "expected_base_identity_sha256", address);
+        NativeHostVerification.validatePreparationTarget(expected, "source", address);
+        NativeHostVerification.validatePreparationTarget(Map.of(), "source", address);
+        assertThrows(IllegalStateException.class, () ->
+                NativeHostVerification.validatePreparationTarget(expected, "other", address));
+        assertThrows(IllegalStateException.class, () ->
+                NativeHostVerification.validatePreparationTarget(expected, "source", "b".repeat(64)));
+        assertThrows(IllegalStateException.class, () ->
+                NativeHostVerification.validatePreparationTarget(Map.of("expected_base_uuid", "source"), "source", address));
+        assertThrows(IllegalStateException.class, () ->
+                NativeHostVerification.validatePreparationTarget(Map.of("expected_base_identity_sha256", address), "source", address));
+    }
+
     @Test public void sameConnectionWithDifferentUuidCannotCertifyCleanup(){
         try{NativeHostVerification.requireSameBase("owned-uuid","connection",Map.of("base_uuid","other-uuid","base_identity_sha256","connection"));fail();}catch(IllegalArgumentException expected){}
     }

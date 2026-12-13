@@ -121,7 +121,17 @@ public final class RuntimePreparationService {
                 if(!resources(d).stream().anyMatch(r->"testclient".equals(r.get("kind"))&&Objects.equals(r.get("id"),client.get("client_id"))))throw new IllegalStateException("Client identity not reserved");
             }else if(engine.equals("native")){
                 if(!a.containsKey("native_path")||!a.containsKey("expected_native_sha256")){d.put("state","needs_native_package");d.put("reason","provide_verified_native_ZIP_and_sha256");write(d);return;}
-                checkCancellation(cancellation);stage(d,"preparing_native");var host=backend.prepareHost(Map.of("project",a.get("project"),"mode","external","native_path",a.get("native_path"),"expected_native_sha256",a.get("expected_native_sha256")),h->resource(d,"host",h,true));String hostId=required(host,"host_id");current(d);
+                checkCancellation(cancellation);
+                stage(d, "preparing_native");
+                Map<String,Object> hostRequest = Map.of(
+                        "project", a.get("project"), "mode", "external",
+                        "native_path", a.get("native_path"),
+                        "expected_native_sha256", a.get("expected_native_sha256"),
+                        "expected_base_uuid", required(binding, "base_uuid"),
+                        "expected_base_identity_sha256", required(binding, "target_identity_sha256"));
+                var host = backend.prepareHost(hostRequest, h -> resource(d, "host", h, true));
+                String hostId = required(host, "host_id");
+                current(d);
                 checkCancellation(cancellation);stage(d,"starting_native");backend.startHost(hostId);
             }
             checkCancellation(cancellation);stage(d,"checking_runtime");current(d);var ready=backend.ready(engine,a,resources(d));d.put("runtime",ready);d.put("state",Boolean.TRUE.equals(ready.get("ready"))?"ready":engine.equals("native")?"awaiting_runtime":"needs_runner_setup");write(d);
