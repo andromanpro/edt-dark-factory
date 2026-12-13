@@ -6,6 +6,7 @@ verification requires the recorded owned session and explicit client authorizati
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import hashlib
 import importlib.util
 import json
@@ -24,7 +25,7 @@ import xml.etree.ElementTree as ET
 
 
 TOOLS = Path(__file__).resolve().parent
-UPGRADE = TOOLS.parents[2]
+DEFAULT_STAND = TOOLS.parents[2]
 sys.path.insert(0, str(TOOLS))
 import source_identity
 from validation_process import owned_stand_root
@@ -39,8 +40,41 @@ def load(name, path):
 
 harness = load("main_acceptance_shared", TOOLS / "run-worker-acceptance.py")
 native = load("main_acceptance_native", TOOLS / "run-worker-yaxunit-acceptance.py")
-launcher = load("main_acceptance_launcher", UPGRADE / "run_gui_stand.py")
-probe = load("main_acceptance_probe", UPGRADE / "eclipse-ui-probe/run_probe.py")
+
+
+def stand_file(relative):
+    root = Path(os.environ.get("EDT_ACCEPTANCE_STAND", DEFAULT_STAND))
+    path = root / relative
+    if not path.is_file():
+        raise FileNotFoundError(f"Native EDT acceptance requires {path}. "
+                                "Set EDT_ACCEPTANCE_STAND to the trusted stand directory.")
+    return path.resolve(strict=True)
+
+
+@lru_cache(maxsize=2)
+def stand_module(path):
+    return load("main_acceptance_" + path.stem, path)
+
+
+def prepare_launcher(*args, **kwargs):
+    return stand_module(stand_file("run_gui_stand.py")).prepare(*args, **kwargs)
+
+
+def launch(session):
+    return stand_module(stand_file("run_gui_stand.py")).launch(session)
+
+
+def send_probe(*args, **kwargs):
+    return stand_module(stand_file("eclipse-ui-probe/run_probe.py")).send(*args, **kwargs)
+
+
+def property_argument(command, name, value):
+    prefix = f"-D{name}="
+    command[:] = [item for item in command if not item.startswith(prefix)]
+    command.insert(1, prefix + str(value))
+
+
+
 fixture_provider = load("main_acceptance_provider_control", TOOLS / "worker-pilot/main_configuration_provider.py")
 MAIN = "CpUpgradeForms"
 ORACLE = "WorkerAcceptanceTests"
@@ -173,7 +207,7 @@ def prepare(profile_file):
     if workbench and (type(worker_port) is not int or not 1024 <= worker_port <= 65535
                       or worker_port in (mcp_port, chat_port)):
         raise ValueError("Separate loopback ports are required for chat, worker and MCP")
-    session = launcher.prepare(Path(profile["plan"]), Path(profile["package_gate"]), output,
+    session = prepare_launcher(Path(profile["plan"]), Path(profile["package_gate"]), output,
                                output / "probe", Path(profile["probe_jar"]), headless=not workbench,
                                mcp_port=mcp_port, provider_port=chat_port if workbench else worker_port)
     native.prepare(Path(profile["plan"]).resolve().parent, output / "native", main_project_source=main_source)
@@ -184,13 +218,13 @@ def prepare(profile_file):
     effective = read(output / "effective-plan.json")
     projects = output / "native/projects"
     home = output / "native/home"
-    launcher.property_argument(effective["command"], "user.home", home)
-    launcher.property_argument(effective["command"], "osgi.user.area", (home / "user").as_uri())
+    property_argument(effective["command"], "user.home", home)
+    property_argument(effective["command"], "osgi.user.area", (home / "user").as_uri())
     effective["environment_overrides"].update({"HOME": str(home), "USERPROFILE": str(home),
                                               "HOMEDRIVE": home.drive, "HOMEPATH": str(home)[len(home.drive):],
                                               "APPDATA": str(home / "AppData/Roaming"),
                                               "LOCALAPPDATA": str(home / "AppData/Local")})
-    launcher.property_argument(effective["command"], "codepilot.worker.projectRoot", projects)
+    property_argument(effective["command"], "codepilot.worker.projectRoot", projects)
     imports = [projects / MAIN, projects / ORACLE]
     provider = TOOLS / "worker-pilot/main_configuration_provider.py"
     if workbench:
@@ -223,7 +257,7 @@ def prepare(profile_file):
     else:
         session.update(mock_provider=str(provider), mock_provider_sha256=harness.sha(provider),
                        scope="Isolated behavioral native_configuration worker acceptance with an immutable dependent oracle")
-    launcher.property_argument(effective["command"], "codepilot1c.workspace.importProjects",
+    property_argument(effective["command"], "codepilot1c.workspace.importProjects",
                                os.pathsep.join(str(path) for path in imports))
     harness.write(output / "effective-plan.json", effective)
     harness.write(output / "result.json", session)
@@ -424,7 +458,7 @@ def verify_delivery(worker_result, before, after, expected_sources, *, source_ma
 
 
 def verify_workbench(session_file, session, record):
-    probe_cli = UPGRADE / "eclipse-ui-probe/verify_ui_acceptance.py"
+    probe_cli = stand_file("eclipse-ui-probe/verify_ui_acceptance.py")
     output = record / "workbench"
     with (record / "workbench.log").open("wb") as log:
         completed = subprocess.run(
@@ -484,7 +518,7 @@ def verify(session_file, *, allow_client_window=False, verify_mcp_deadline=False
             result["workbench"] = verify_workbench(session_file, session, record)
             save()
         # This pins the real loaded package/process/series without touching workbench UI.
-        probe_path, probe_result = probe.send(session_file, "session-identity")
+        probe_path, probe_result = send_probe(session_file, "session-identity")
         harness.require(probe_result.get("passed") is True, "owned probe confirms loaded package identity")
         result["session_probe"] = {"path": str(probe_path), "sha256": harness.sha(probe_path)}
         fixture = read(output / "main-configuration-fixture.json")
@@ -529,7 +563,7 @@ def verify(session_file, *, allow_client_window=False, verify_mcp_deadline=False
                             "the two projects resolve distinct infobase bindings")
             result["secondary_before"] = {"binding": secondary_state["target_binding"],
                                           "data_sha256": harness.sha(secondary_base / "1Cv8.1CD")}
-        bootstrap_path, bootstrap = probe.send(session_file, "native-main-bootstrap", timeout=300,
+        bootstrap_path, bootstrap = send_probe(session_file, "native-main-bootstrap", timeout=300,
                          parameters={"acknowledgement": "owned-native-main-bootstrap-v1", "expected_binding": initial["target_binding"]})
         harness.require(bootstrap.get("passed") is True and bootstrap.get("native_main_bootstrap", {}).get("updated") is True,
                         "separate architect bootstrap established the initial native main baseline")
@@ -810,7 +844,7 @@ def verify_parallel_reads(session_file, peer_session_file=None):
         fixture = read(output / "main-configuration-fixture.json")
         harness.require(fixture.get("secondary", {}).get("project") == SECONDARY,
                         "the exact synthetic second project is required")
-        _, identity = probe.send(path, "session-identity")
+        _, identity = send_probe(path, "session-identity")
         harness.require(identity.get("passed") is True, "the current probe confirms EDT process and package identity")
         return session, output
 
@@ -910,7 +944,7 @@ def main():
         if args.session is None:
             parser.error("launch and verification require --session")
         if args.action == "launch":
-            result = launcher.launch(read(args.session))
+            result = launch(read(args.session))
         elif args.action == "verify-reads":
             peer = args.peer_session.resolve(strict=True) if args.peer_session else None
             result = verify_parallel_reads(args.session.resolve(strict=True), peer)

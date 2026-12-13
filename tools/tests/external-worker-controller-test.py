@@ -665,7 +665,7 @@ class ControllerContractTests(unittest.TestCase):
     def test_capability_never_reaches_process_prompts_journal_or_stdout(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = Fixture(Path(directory))
-            with mock.patch.dict(os.environ, {"INHERITED_SECRET": fixture.value["capability"]}):
+            with mock.patch.object(os, "environ", {**os.environ, "INHERITED_SECRET": fixture.value["capability"]}):
                 _, result = fixture.run()
             text = "".join(path.read_text(encoding="utf-8") for path in (fixture.root / "job/controller").glob("*.*"))
             self.assertNotIn(fixture.value["capability"], text)
@@ -797,7 +797,7 @@ class HttpTransportTests(unittest.TestCase):
             fixture = Fixture(Path(directory))
             observed = self.server(fixture)
             client = controller.ScopedMcpClient(fixture.bootstrap())
-            with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://192.0.2.1:1", "HTTPS_PROXY": "http://192.0.2.1:1"}):
+            with mock.patch.object(os, "environ", {**os.environ, "HTTP_PROXY": "http://192.0.2.1:1", "HTTPS_PROXY": "http://192.0.2.1:1"}):
                 client.initialize()
                 self.assertEqual({"ok": True}, client.tool("worker_catalog", {}))
             for path, headers, request in observed:

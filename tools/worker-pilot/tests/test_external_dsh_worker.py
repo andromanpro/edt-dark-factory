@@ -29,11 +29,12 @@ MANIFEST = Path(os.environ.get("DSH_TEST_MANIFEST", PRODUCT / "dsh_worker_sdk_ma
 if not MANIFEST.is_file():
     raise unittest.SkipTest("Set DSH_TEST_MANIFEST to the pinned manifest for an installed DSH fixture")
 manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-socket.create_connection = socket.getaddrinfo = denied_network
-socket.socket.connect = denied_network
 wrapper_spec = importlib.util.spec_from_file_location("dsh_common_fixture", manifest["common_wrapper"]["path"])
 common = importlib.util.module_from_spec(wrapper_spec)
-wrapper_spec.loader.exec_module(common)
+with patch.object(socket, "create_connection", denied_network), \
+        patch.object(socket, "getaddrinfo", denied_network), \
+        patch.object(socket.socket, "connect", denied_network):
+    wrapper_spec.loader.exec_module(common)
 
 
 class Fixture:
@@ -165,13 +166,17 @@ class Fixture:
         return self.process
 
     def run(self, parent=None):
-        with patch.dict(os.environ, {}, clear=False):
+        with patch.object(os, "environ", os.environ.copy()):
             return controller.run(self.path, wrapper=self.wrapper, helper=self.helper, popen=self.popen,
                                   parent_input=parent if parent is not None else io.BytesIO(b"discarded parent data"))
 
 
 class ControllerTests(unittest.TestCase):
     def setUp(self):
+        for owner, name in [(socket, "create_connection"), (socket, "getaddrinfo"), (socket.socket, "connect")]:
+            blocker = patch.object(owner, name, denied_network)
+            blocker.start()
+            self.addCleanup(blocker.stop)
         self.temporary = tempfile.TemporaryDirectory(prefix="dsh-launcher-", dir=os.environ.get("DSH_TEST_OUTPUT"))
         self.addCleanup(self.temporary.cleanup)
         self.fixture = Fixture(Path(self.temporary.name))

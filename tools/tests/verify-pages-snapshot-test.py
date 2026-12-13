@@ -1,5 +1,5 @@
 """Contracts for the manual Pages publication guard."""
-from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_file_location
 import hashlib
 import json
 import os
@@ -8,7 +8,11 @@ import subprocess
 import tempfile
 import unittest
 
-verify = SourceFileLoader("pages_verifier", str(Path(__file__).parents[1] / "verify-pages-snapshot.py")).load_module().verify
+spec = spec_from_file_location("pages_verifier", Path(__file__).parents[1] / "verify-pages-snapshot.py")
+verifier = module_from_spec(spec)
+spec.loader.exec_module(verifier)
+verify = verifier.verify
+
 
 class SnapshotTest(unittest.TestCase):
     def setUp(self):

@@ -92,14 +92,28 @@ def java_arguments(classpath, extra=()):
  ]), encoding='utf-8')
 
 if supplemental:
+ metrics_modes = {
+     'com.codepilot1c.core.edt.development.SourceReceiptDefaultMetricsEnabledTest': 'write',
+     'com.codepilot1c.core.edt.development.SourceReceiptDefaultMetricsFailureTest': 'failure',
+     'com.codepilot1c.ui.views.ChatProfilePreferencePersistenceTest': 'preferences',
+ }
+ if len(tests)>1 and metrics_modes.keys() & set(tests):
+  raise ValueError('Run each metrics/preferences test class in its own JVM, see tools/test-supplemental.py')
  with tempfile.TemporaryDirectory(prefix='edt-supplemental-') as directory:
   home = Path(directory) / 'home'
   temp = Path(directory) / 'tmp'
   home.mkdir()
   temp.mkdir()
   runtime_flag = '-Dcodepilot.test.swt=true' if a.native_swt else '-Dcodepilot.test.equinox=true'
+  options = []
+  mode = metrics_modes.get(tests[0])
+  if mode in ('write', 'failure'):
+   destination = temp/'metrics.ndjson' if mode == 'write' else temp
+   options.append('-Dcodepilot.sourceReceipt.metricsFile=' + quote(destination))
+  if mode == 'preferences':
+   options.append('-Djava.util.prefs.userRoot=' + quote(home/'preferences'))
   java_arguments(os.pathsep.join([str(classes), *map(str, test_roots), cp]), [
-      runtime_flag, '-Duser.home=' + quote(home), '-Djava.io.tmpdir=' + quote(temp),
+      runtime_flag, *options, '-Duser.home=' + quote(home), '-Djava.io.tmpdir=' + quote(temp),
       '-Dlog4j.defaultInitOverride=true',
       '-Dhttp.proxyHost=127.0.0.1', '-Dhttp.proxyPort=9', '-Dhttps.proxyHost=127.0.0.1', '-Dhttps.proxyPort=9',
       '-Dhttp.nonProxyHosts=localhost|127.*|[::1]',

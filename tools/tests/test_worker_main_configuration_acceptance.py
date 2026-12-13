@@ -22,6 +22,18 @@ driver = load("tested_main_acceptance", TOOLS / "run-worker-main-configuration-a
 provider = load("tested_main_provider", TOOLS / "worker-pilot/main_configuration_provider.py")
 
 
+class StandSelectionTest(unittest.TestCase):
+    def test_import_needs_no_stand_but_live_use_requires_the_requested_component(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(driver.os, "environ", {**driver.os.environ, "EDT_ACCEPTANCE_STAND": tmp}):
+            with self.assertRaisesRegex(FileNotFoundError, "EDT_ACCEPTANCE_STAND"):
+                driver.send_probe(None, "session-identity")
+            with self.assertRaisesRegex(FileNotFoundError, "run_gui_stand"):
+                driver.launch({})
+            launcher = Path(tmp) / "run_gui_stand.py"
+            launcher.write_text("def launch(session): return session['identity']", encoding="utf-8")
+            self.assertEqual(driver.launch({"identity": "instance-A"}), "instance-A")
+
+
 class CombinedWorkbenchReceiptTest(unittest.TestCase):
     def test_same_session_is_required_for_the_workbench_receipt(self):
         session = {"series_id": "private-1", "pid": 123, "package_version": "candidate", "archive_sha256": "a" * 64}
@@ -33,7 +45,8 @@ class CombinedWorkbenchReceiptTest(unittest.TestCase):
             receipt = output / "result.json"
             data = {**session, "status": "passed", "passed_count": 12}
             driver.harness.write(receipt, data)
-            with mock.patch.object(driver.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            with mock.patch.object(driver, "stand_file", return_value=record / "verify_ui_acceptance.py"), \
+                    mock.patch.object(driver.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
                 result = driver.verify_workbench(session_file, session, record)
                 self.assertEqual(result, {"path": str(receipt), "sha256": driver.harness.sha(receipt), "passed": 12})
                 self.assertIn(str(session_file), run.call_args.args[0])
@@ -441,10 +454,10 @@ class MainDriverTest(unittest.TestCase):
                     self.assertFalse((project / driver.MAIN_MODULE).exists())
                 original_add_module(project, name, identity)
 
-            with mock.patch.object(driver.launcher, "prepare", side_effect=launcher_prepare), \
+            with mock.patch.object(driver, "prepare_launcher", side_effect=launcher_prepare), \
                     mock.patch.object(driver.native, "prepare", side_effect=native_prepare), \
                     mock.patch.object(driver, "add_module", side_effect=add_module), \
-                    mock.patch.object(driver.launcher, "launch") as launch:
+                    mock.patch.object(driver, "launch") as launch:
                 driver.prepare(profile)
                 launch.assert_not_called()
             effective = driver.read(output / "effective-plan.json")
@@ -499,7 +512,7 @@ class MainDriverTest(unittest.TestCase):
                 output = root / "private-run"
                 profile = root / "profile.json"
                 driver.harness.write(profile, {"output": str(output), **seed_profile})
-                with mock.patch.object(driver.launcher, "prepare") as launch_prepare:
+                with mock.patch.object(driver, "prepare_launcher") as launch_prepare:
                     with self.assertRaises((RuntimeError, FileNotFoundError)):
                         driver.prepare(profile)
                     launch_prepare.assert_not_called()
@@ -520,7 +533,7 @@ class MainDriverTest(unittest.TestCase):
                 copied = destination / "projects" / driver.MAIN
                 driver.shutil.copytree(main_project_source, copied)
                 (copied / "src/Configuration/Configuration.mdo").write_text("changed during copy")
-            with mock.patch.object(driver.launcher, "prepare", side_effect=launcher_prepare), \
+            with mock.patch.object(driver, "prepare_launcher", side_effect=launcher_prepare), \
                     mock.patch.object(driver.native, "prepare", side_effect=native_prepare), \
                     mock.patch.object(driver, "install_fixture") as install:
                 with self.assertRaisesRegex(RuntimeError, "copied main seed differs"):
@@ -546,7 +559,7 @@ class MainDriverTest(unittest.TestCase):
                 output = root / "private-run"
                 profile = root / "profile.json"
                 driver.harness.write(profile, {"output": str(output), **seed_profile})
-                with mock.patch.object(Path, method, linked), mock.patch.object(driver.launcher, "prepare") as launch_prepare:
+                with mock.patch.object(Path, method, linked), mock.patch.object(driver, "prepare_launcher") as launch_prepare:
                     with self.assertRaises(RuntimeError):
                         driver.prepare(profile)
                     launch_prepare.assert_not_called()
@@ -758,7 +771,7 @@ class MainDriverTest(unittest.TestCase):
                     mock.patch.object(driver.urllib.request, "build_opener", return_value=opener), \
                     mock.patch.object(driver.native.time, "sleep"), \
                     mock.patch.object(driver.native, "client_details", return_value=[]), \
-                    mock.patch.object(driver.probe, "send", side_effect=identity):
+                    mock.patch.object(driver, "send_probe", side_effect=identity):
                 with self.assertRaises(ReadyForMutation):
                     driver.verify(session_file, allow_client_window=True)
             self.assertEqual(["identity"] + ["health"] * 5 + ["initialized", "connect_infobase"], events)
@@ -805,7 +818,7 @@ class MainDriverTest(unittest.TestCase):
 
             with mock.patch.object(driver, "Client", return_value=client), \
                     mock.patch.object(driver.urllib.request, "build_opener", return_value=health), \
-                    mock.patch.object(driver.probe, "send", return_value=(probe_file, {"passed": True,
+                    mock.patch.object(driver, "send_probe", return_value=(probe_file, {"passed": True,
                                       "native_main_bootstrap": {"updated": True}})), \
                     mock.patch.object(driver, "checkpoint", return_value={name: self.state() for name in [driver.MAIN, driver.ORACLE]}), \
                     mock.patch.object(driver.native, "wait_until", side_effect=wait), \
