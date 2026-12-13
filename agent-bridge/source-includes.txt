@@ -223,6 +223,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/AgentMetri
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/AgentResponses.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/CapabilityCatalog.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/ChangeCheckService.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/ChangeCheckSnapshots.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/SavedBslValidation.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/ClientBindingVerifier.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/DataAssertionService.java

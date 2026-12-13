@@ -2,6 +2,10 @@
 
 EDT Dark Factory by androman.pro is based on [Nspection/edt-agent-bridge](https://github.com/Nspection/edt-agent-bridge), starting from commit `87e8d5c154617ffc9f8f6869b1d321f1e6f91529` and incorporating the native-tools branch at `0e9b252aa539bb0742e8ad071639d050880a3052`. EDT Agent Bridge is derived from [ondysss/codepilot1c-edt](https://github.com/ondysss/codepilot1c-edt) at `846b37eafa6fa0b41ca5b9c3729148114c10e384`. Original Git history, copyright notices, and the GNU Affero General Public License version 3 in [LICENSE](LICENSE) are retained. This project is independently maintained; it is not an official upstream release.
 
+## Indexed diagnostic snapshots
+
+The snapshot reader and parts of ChangeCheckService adapt [EDT Agent Bridge PR 150](https://github.com/Nspection/edt-agent-bridge/pull/150) at revision `c9d928494b3683204c58d051b36f3d723dd80e92` under AGPL-3.0-only. Local changes include file-scoped collection, duplicate-aware comparisons, indexed references for additions and block integrity checks. The Native target checks follow the approach in [PR 151](https://github.com/Nspection/edt-agent-bridge/pull/151).
+
 ## Ordinary-form container codecs
 
 `V8Container.java` and `BraceTree.java` under `com.codepilot1c.core.edt.forms.ordinary` are adapted from the AI-EDT ordinary forms bundle by Desko77 under AGPL-3.0-or-later. The fork retains the original copyright and bounds container chains and layout nesting. The Eclipse resource tool and entry-level edits are additions to this fork. [Source revision](https://github.com/Desko77/ai-edt/tree/605e1f37801f24092b6f35b56a9c89933c4e08f8/mcp/bundles/ru.aiedt.mcp.oform/src/ru/aiedt/mcp/oform)

@@ -7,7 +7,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.TimeUnit;
 import org.eclipse.core.resources.*;
 import org.eclipse.core.runtime.jobs.Job;
-import com.google.gson.*;
+import static com.codepilot1c.core.edt.development.ChangeCheckSnapshots.rows;
 
 /** Read-only project inspection. A marker snapshot is never a runtime acceptance. */
 public final class ChangeCheckService {
@@ -15,44 +15,255 @@ public final class ChangeCheckService {
     public static class NativeBackend implements Backend {
         public Map<String,Object> capture(String name,List<String> explicit)throws Exception {
             IProject project=ResourcesPlugin.getWorkspace().getRoot().getProject(name);if(!project.isOpen() || project.getLocation()==null)throw new IllegalArgumentException("Open local project required");
-            if(!project.isSynchronized(IResource.DEPTH_INFINITE))project.refreshLocal(IResource.DEPTH_INFINITE,null);Path path=project.getLocation().toFile().toPath().toRealPath();
+            boolean scoped = explicit != null && !explicit.isEmpty();
+            if (!scoped && !project.isSynchronized(IResource.DEPTH_INFINITE)) {
+                project.refreshLocal(IResource.DEPTH_INFINITE, null);
+            }
+            Path path = project.getLocation().toFile().toPath().toRealPath();
             Map<String,Object> out=new LinkedHashMap<>();out.put("project",name);out.put("project_location",path.toString());
             List<Map<String,Object>> files=new ArrayList<>();String gitState="available",branch="";Set<String> candidates=new TreeSet<>();
             if(explicit!=null && !explicit.isEmpty()){candidates.addAll(explicit);gitState="explicit_files";}
             else try{String prefix=git(path,"rev-parse","--show-prefix").trim();String status=git(path,"status","--porcelain=v1","-z","--untracked-files=all","--",".");String[] entries=status.split("\\u0000");for(int i=0;i<entries.length;i++){String entry=entries[i];if(entry.length()<4)continue;String rel=entry.substring(3);if(prefix.isEmpty() || rel.startsWith(prefix)){candidates.add(rel.substring(prefix.length()));}if(entry.charAt(0)=='R' || entry.charAt(0)=='C')i++;}branch=git(path,"branch","--show-current").trim();}catch(Exception e){gitState="unavailable";}
             if(candidates.size()>2000)throw new IllegalStateException("More than 2000 changed files; pass an explicit scope");
             files=inspectFiles(path,candidates);
-            List<Map<String,Object>> markers=new ArrayList<>();for(IMarker m:project.findMarkers(IMarker.PROBLEM,true,IResource.DEPTH_INFINITE)){if(markers.size()>=10000)throw new IllegalStateException("Too many diagnostics");markers.add(Map.of("path",m.getResource().getProjectRelativePath().toString(),"line",m.getAttribute(IMarker.LINE_NUMBER,0),"severity",m.getAttribute(IMarker.SEVERITY,0),"message",m.getAttribute(IMarker.MESSAGE,"")));}
-            markers.sort(Comparator.comparing(x->new Gson().toJson(x)));boolean busy=false;for(Job j:Job.getJobManager().find(null))if((j.belongsTo(ResourcesPlugin.FAMILY_AUTO_BUILD)||j.belongsTo(ResourcesPlugin.FAMILY_MANUAL_BUILD))&&j.getState()!=Job.NONE)busy=true;
+            List<Map<String,Object>> markers = new ArrayList<>();
+            if (scoped) {
+                // inspectFiles already validated the paths and rejected links outside the project.
+                for (String relative : candidates) {
+                    var resource = project.getFile(relative);
+                    if (!resource.isSynchronized(IResource.DEPTH_ZERO)) {
+                        resource.refreshLocal(IResource.DEPTH_ZERO, null);
+                    }
+                    if (resource.exists()) collect(resource, IResource.DEPTH_ZERO, markers);
+                }
+            } else {
+                collect(project, IResource.DEPTH_INFINITE, markers);
+            }
+            markers.sort(Comparator.comparing((Map<String,Object> row) -> (String)row.get("path"))
+                    .thenComparingInt(row -> (Integer)row.get("line"))
+                    .thenComparingInt(row -> (Integer)row.get("severity"))
+                    .thenComparing(row -> (String)row.get("type"))
+                    .thenComparing(row -> (String)row.get("message")));
+            boolean busy = false;
+            for (Job job : Job.getJobManager().find(null)) {
+                if ((job.belongsTo(ResourcesPlugin.FAMILY_AUTO_BUILD) || job.belongsTo(ResourcesPlugin.FAMILY_MANUAL_BUILD))
+                        && job.getState() != Job.NONE) {
+                    busy = true;
+                    break;
+                }
+            }
             out.put("files",files);out.put("diagnostics",markers);out.put("builders_busy",busy);out.put("git_state",gitState);out.put("branch",branch);return out;
         }
+        private static void collect(IResource resource, int depth, List<Map<String,Object>> rows)
+                throws org.eclipse.core.runtime.CoreException {
+            for (IMarker marker : resource.findMarkers(IMarker.PROBLEM, true, depth)) {
+                var row = new LinkedHashMap<String,Object>();
+                row.put("path", marker.getResource().getProjectRelativePath().toString());
+                row.put("line", marker.getAttribute(IMarker.LINE_NUMBER, 0));
+                row.put("severity", marker.getAttribute(IMarker.SEVERITY, 0));
+                row.put("type", marker.getType());
+                row.put("message", marker.getAttribute(IMarker.MESSAGE, ""));
+                rows.add(row);
+            }
+        }
+
         private String git(Path dir,String... args)throws Exception {List<String> cmd=new ArrayList<>(List.of("git","-c","core.fsmonitor=false","-C",dir.toString()));cmd.addAll(List.of(args));ProcessBuilder builder=new ProcessBuilder(cmd).redirectError(ProcessBuilder.Redirect.DISCARD);builder.environment().keySet().removeIf(k->k.startsWith("GIT_"));builder.environment().put("GIT_OPTIONAL_LOCKS","0");Process p=builder.start();var reader=java.util.concurrent.CompletableFuture.supplyAsync(()->{try{return p.getInputStream().readNBytes(2*1024*1024+1);}catch(Exception e){throw new java.util.concurrent.CompletionException(e);}});if(!p.waitFor(15,TimeUnit.SECONDS)){p.destroyForcibly();throw new IllegalStateException("Git inspection timed out");}byte[] bytes=reader.get(2,TimeUnit.SECONDS);if(p.exitValue()!=0||bytes.length>2*1024*1024)throw new IllegalStateException("Git inspection unavailable/too large");return new String(bytes,StandardCharsets.UTF_8);}
         public Map<String,Object> sourceReceipt(String project)throws Exception{return SourceReceipt.workspace(project);}
         public Map<String,Object> run(String id)throws Exception{return DevelopmentRunService.getInstance().status(id,0);}
     }
-    private final Path storage;private final Backend backend;private static final Gson JSON=new Gson();
-    public ChangeCheckService(Path storage,Backend backend)throws Exception{this.storage=storage;this.backend=backend;Files.createDirectories(storage);}
+    private final ChangeCheckSnapshots snapshots;
+    private final Backend backend;
+
+    public ChangeCheckService(Path storage, Backend backend) throws Exception {
+        this.snapshots = new ChangeCheckSnapshots(storage);
+        this.backend = backend;
+    }
+
     public static ChangeCheckService workspace()throws Exception{return new ChangeCheckService(ResourcesPlugin.getWorkspace().getRoot().getLocation().toFile().toPath().resolve(".metadata/.plugins/com.codepilot1c.core/checks"),new NativeBackend());}
-    public Map<String,Object> baseline(String project,List<String> files)throws Exception{Map<String,Object> snapshot=backend.capture(project,files);String id=saveSnapshot("baseline",snapshot);return Map.of("baseline_id",id,"project",project,"diagnostics",rows(snapshot,"diagnostics").size(),"builders_busy",snapshot.get("builders_busy"),"writes_database",false);}
+    private Map<String,Object> capture(String project, List<String> files) throws Exception {
+        List<String> scope = files == null ? List.of() : files.stream()
+                .map(item -> item.replace('\\', '/')).distinct().sorted().toList();
+        var result = new LinkedHashMap<>(backend.capture(project, scope.isEmpty() ? null : scope));
+        result.put("diagnostic_scope", scope.isEmpty() ? "project" : "explicit_files");
+        result.put("scope_files", scope);
+        result.put("project_diagnostics_complete", scope.isEmpty() && !Boolean.TRUE.equals(result.get("builders_busy")));
+        return result;
+    }
+
+    public Map<String,Object> baseline(String project, List<String> files) throws Exception {
+        var snapshot = capture(project, files);
+        return Map.of("baseline_id", snapshots.save("baseline", snapshot), "project", project,
+                "diagnostics", rows(snapshot,"diagnostics").size(), "builders_busy", snapshot.get("builders_busy"),
+                "diagnostic_scope", snapshot.get("diagnostic_scope"),
+                "project_diagnostics_complete", snapshot.get("project_diagnostics_complete"), "writes_database", false);
+    }
+
     public Map<String,Object> changes(String project,List<String> files,String baseline,String runId)throws Exception {
-        Map<String,Object> now=new LinkedHashMap<>(backend.capture(project,files)),before=baseline==null?null:load(baseline,project);if(before!=null&&!Objects.equals(before.get("project_location"),now.get("project_location")))throw new IllegalArgumentException("Baseline project location changed");
-        List<Map<String,Object>> markers=rows(now,"diagnostics"),added=before==null?new ArrayList<>():new ArrayList<>(markers),removed=new ArrayList<>();
-        if(before!=null){Set<String> old=new HashSet<>();for(var r:rows(before,"diagnostics"))old.add(markerKey(r));Set<String> current=new HashSet<>();for(var r:markers)current.add(markerKey(r));added.removeIf(x->old.contains(markerKey(x)));for(var r:rows(before,"diagnostics"))if(!current.contains(markerKey(r)))removed.add(r);}
-        Map<String,String> hashes=new HashMap<>();if(before!=null)for(var row:rows(before,"files"))hashes.put((String)row.get("path"),(String)row.get("sha256"));List<Map<String,Object>> currentFiles=new ArrayList<>();for(var original:rows(now,"files")){Map<String,Object> row=new LinkedHashMap<>(original);currentFiles.add(row);boolean git="available".equals(now.get("git_state"));row.put("changed",git?true:before==null?"unknown_without_baseline":!hashes.containsKey(row.get("path"))?"unknown_not_in_baseline":"omitted".equals(row.get("sha256")) || "omitted".equals(hashes.get(row.get("path")))?"unknown_hash_omitted":!Objects.equals(hashes.get(row.get("path")),row.get("sha256")));}
-        now.put("files",currentFiles);now.put("baseline_builders_busy",before!=null && Boolean.TRUE.equals(before.get("builders_busy")));now.put("new_diagnostics_known",before!=null && !Boolean.TRUE.equals(before.get("builders_busy")) && !Boolean.TRUE.equals(now.get("builders_busy")));now.put("diagnostics_added",added);now.put("diagnostics_removed",removed);if(baseline!=null)now.put("baseline_id",baseline);
+        Map<String,Object> now = capture(project, files);
+        var savedBaseline = baseline == null ? null : snapshots.baseline(baseline, project);
+        Map<String,Object> before = savedBaseline == null ? null : savedBaseline.snapshot();
+        if (before != null && !Objects.equals(before.get("project_location"), now.get("project_location"))) {
+            throw new IllegalArgumentException("Baseline project location changed");
+        }
+
+        boolean baselineBusy = before != null && Boolean.TRUE.equals(before.get("builders_busy"));
+        String diagnosticStatus = savedBaseline == null ? "unknown_without_baseline"
+                : !savedBaseline.completeDiagnostics() ? "unknown_legacy_baseline"
+                : !Objects.equals(now.get("scope_files"), before.get("scope_files")) ? "unknown_scope_changed"
+                : baselineBusy || Boolean.TRUE.equals(now.get("builders_busy")) ? "unknown_builders_running"
+                : "known";
+        List<Map<String,Object>> added = new ArrayList<>(), removed = new ArrayList<>();
+        long newErrors = 0;
+        if ("known".equals(diagnosticStatus)) {
+            var counts = new HashMap<MarkerKey,Integer>();
+            for (var row : rows(before, "diagnostics")) counts.merge(markerKey(row), 1, Integer::sum);
+            var markers = rows(now, "diagnostics");
+            for (int i = 0; i < markers.size(); i++) {
+                var row = markers.get(i);
+                MarkerKey key = markerKey(row);
+                int prior = counts.getOrDefault(key, 0);
+                if (prior == 0) {
+                    // References point within the same immutable snapshot, never to a baseline on disk.
+                    added.add(Map.of("row", i));
+                    if (((Number)row.get("severity")).intValue() == IMarker.SEVERITY_ERROR) newErrors++;
+                } else {
+                    counts.put(key, prior - 1);
+                }
+            }
+            for (var row : rows(before, "diagnostics")) {
+                MarkerKey key = markerKey(row);
+                int remaining = counts.getOrDefault(key, 0);
+                if (remaining > 0) {
+                    removed.add(row);
+                    counts.put(key, remaining - 1);
+                }
+            }
+        }
+        now.put("new_error_count", newErrors);
+
+        var hashes = new HashMap<String,Object>();
+        if (before != null) {
+            for (var row : rows(before, "files")) hashes.put((String) row.get("path"), row.get("sha256"));
+        }
+        var currentFiles = new ArrayList<Map<String,Object>>();
+        boolean hasGit = "available".equals(now.get("git_state"));
+        for (var original : rows(now, "files")) {
+            var row = new LinkedHashMap<>(original);
+            currentFiles.add(row);
+            Object path = row.get("path");
+            Object currentHash = row.get("sha256");
+            Object previousHash = hashes.get(path);
+            row.put("changed", hasGit ? true : before == null ? "unknown_without_baseline"
+                    : !hashes.containsKey(path) ? "unknown_not_in_baseline"
+                    : "omitted".equals(currentHash) || "omitted".equals(previousHash) ? "unknown_hash_omitted"
+                    : !Objects.equals(previousHash, currentHash));
+        }
+        if (baseline != null) now.put("baseline_id", baseline);
+        now.put("files", currentFiles);
+        now.put("baseline_builders_busy", baselineBusy);
+        now.put("new_diagnostics_known", "known".equals(diagnosticStatus));
+        now.put("diagnostic_delta_status", diagnosticStatus);
+        now.put("diagnostics_added", added);
+        now.put("diagnostics_removed", removed);
         if(runId!=null){Map<String,Object> run=backend.run(runId);if(!project.equals(run.get("project")))throw new IllegalArgumentException("Scenario belongs to another project");now.put("scenario",AgentBrief.run(run,0));
             Map<?,?> receipts=run.get("source_receipts") instanceof Map<?,?> m?m:Map.of();
             try{now.put("scenario_sources_match",SourceReceipt.compare(receiptMap(receipts.get("before")),receiptMap(receipts.get("launch")),receiptMap(receipts.get("finished")),backend.sourceReceipt(project)));}catch(Exception | LinkageError e){now.put("scenario_sources_match","unknown_capture_failed");}}
-        String id=saveSnapshot("report",now);return brief(id,now);
+        String id=snapshots.save("report",now);return brief(id,now);
     }
     private static Map<?,?> receiptMap(Object value){return value instanceof Map<?,?> m?m:Map.of();}
-    @SuppressWarnings("unchecked") private static List<Map<String,Object>> rows(Map<String,Object> map,String name){return (List<Map<String,Object>>)map.getOrDefault(name,List.of());}
-    private Map<String,Object> brief(String id,Map<String,Object> map){List<Map<String,Object>> diagnostics=rows(map,"diagnostics"),added=rows(map,"diagnostics_added");long errors=diagnostics.stream().filter(x->((Number)x.get("severity")).intValue()==IMarker.SEVERITY_ERROR).count();long newErrors=added.stream().filter(x->((Number)x.get("severity")).intValue()==IMarker.SEVERITY_ERROR).count();boolean known=Boolean.TRUE.equals(map.get("new_diagnostics_known"));Map<String,Object> out=new LinkedHashMap<>();out.put("check_id",id);out.put("project",map.get("project"));out.put("git_state",map.get("git_state"));out.put("branch",map.get("branch"));out.put("inspected_files",rows(map,"files").size());out.put("changed_files",!Boolean.TRUE.equals(map.get("new_diagnostics_known")) && !"available".equals(map.get("git_state"))?"unknown_without_baseline":rows(map,"files").stream().filter(x->Boolean.TRUE.equals(x.get("changed"))).count());long unknown=rows(map,"files").stream().filter(x->x.get("changed") instanceof String).count();long knownChanged=rows(map,"files").stream().filter(x->Boolean.TRUE.equals(x.get("changed"))).count();out.put("known_changed_files",knownChanged);out.put("unknown_file_changes",unknown);out.put("file_comparison_complete",unknown==0 && !"unavailable".equals(map.get("git_state")));if(unknown>0)out.put("changed_files","unknown_incomplete_comparison");out.put("objects",rows(map,"files").stream().map(x->x.get("object")).filter(Objects::nonNull).distinct().limit(20).toList());out.put("errors",errors);out.put("new_errors",known?newErrors:map.containsKey("baseline_id")?"unknown_builders_running":"unknown_without_baseline");out.put("baseline_builders_busy",map.get("baseline_builders_busy"));out.put("builders_busy",map.get("builders_busy"));out.put("static_verdict",Boolean.TRUE.equals(map.get("builders_busy"))?"builders_running":errors>0?"errors_present":"current_markers_clear");out.put("runtime_verified",false);if(map.containsKey("scenario"))out.put("scenario",map.get("scenario"));out.put("scenario_sources_match",map.getOrDefault("scenario_sources_match","not_verified"));out.put("diagnostics_sample",diagnostics.stream().limit(5).map(x->{var r=new LinkedHashMap<>(x);String msg=String.valueOf(r.get("message"));if(msg.length()>400){r.put("message",msg.substring(0,400));r.put("message_truncated",true);}return r;}).toList());out.put("next_tool","edt_check");out.put("next_actions",List.of("details","start","baseline"));out.put("writes_database",false);return out;}
-    public Map<String,Object> details(String project,String id,String section,int offset,int limit)throws Exception{if(offset<0||limit<1||limit>100||!Set.of("files","diagnostics","diagnostics_added","diagnostics_removed").contains(section))throw new IllegalArgumentException("Invalid detail page");Map<String,Object> map=load(id,project);List<Map<String,Object>> rows=rows(map,section);int from=Math.min(offset,rows.size()),to=(int)Math.min((long)offset+limit,rows.size());return Map.of("check_id",id,"section",section,"total",rows.size(),"items",rows.subList(from,to),"has_more",to<rows.size(),"offset",offset);}
-    @SuppressWarnings("unchecked") private Map<String,Object> load(String id,String project)throws Exception{if(id==null||!id.matches("check-[0-9a-f-]{36}"))throw new IllegalArgumentException("Invalid check ID");Path file=storage.resolve(id+".json");if(Files.isSymbolicLink(file)||Files.size(file)>8*1024*1024)throw new IllegalArgumentException("Invalid check snapshot");Map<String,Object> value=JSON.fromJson(Files.readString(file),LinkedHashMap.class);if(!project.equals(value.get("project")))throw new IllegalArgumentException("Check belongs to another project");return value;}
-    private String saveSnapshot(String role,Map<String,Object> value)throws Exception{String id="check-"+UUID.nameUUIDFromBytes((role+":"+JSON.toJson(value)).getBytes(StandardCharsets.UTF_8));save(id,value);return id;}
-    private void save(String id,Map<String,Object> value)throws Exception{String text=JSON.toJson(value);if(text.getBytes(StandardCharsets.UTF_8).length>8*1024*1024)throw new IllegalArgumentException("Check exceeds 8 MiB");Path target=storage.resolve(id+".json");if(Files.exists(target)){if(Files.isSymbolicLink(target)||!Files.readString(target,StandardCharsets.UTF_8).equals(text))throw new IllegalStateException("Snapshot identity collision or modified content");return;}Path tmp=Files.createTempFile(storage,"check-",".tmp");try{Files.writeString(tmp,text,StandardCharsets.UTF_8);Files.move(tmp,storage.resolve(id+".json"),StandardCopyOption.ATOMIC_MOVE);}finally{Files.deleteIfExists(tmp);}}
-    private static String markerKey(Map<String,Object> r){return JSON.toJson(List.of(r.get("path"),((Number)r.get("line")).intValue(),((Number)r.get("severity")).intValue(),r.get("message")));}
+    private Map<String,Object> brief(String id, Map<String,Object> map) {
+        var diagnostics = rows(map, "diagnostics");
+        var files = rows(map, "files");
+        long errors = errorCount(diagnostics);
+        long knownChanged = files.stream().filter(row -> Boolean.TRUE.equals(row.get("changed"))).count();
+        long unknown = files.stream().filter(row -> row.get("changed") instanceof String).count();
+        Object gitState = map.get("git_state");
+        boolean fileScopeKnown = !"unavailable".equals(gitState)
+                || map.containsKey("baseline_id") && !files.isEmpty();
+
+        var out = new LinkedHashMap<String,Object>();
+        out.put("check_id", id);
+        out.put("project", map.get("project"));
+        out.put("git_state", gitState);
+        if (map.get("branch") != null && !"unavailable".equals(gitState)) out.put("branch", map.get("branch"));
+        out.put("inspected_files", files.size());
+        out.put("changed_files", unknown > 0 ? "unknown_incomplete_comparison"
+                : fileScopeKnown && ("available".equals(gitState) || map.containsKey("baseline_id"))
+                        ? knownChanged : "unknown_without_baseline");
+        out.put("known_changed_files", knownChanged);
+        out.put("unknown_file_changes", unknown);
+        out.put("file_comparison_complete", fileScopeKnown && unknown == 0);
+        out.put("objects", files.stream().map(row -> row.get("object")).filter(Objects::nonNull)
+                .distinct().limit(20).toList());
+        out.put("errors", errors);
+        out.put("diagnostic_scope", map.get("diagnostic_scope"));
+        out.put("project_diagnostics_complete", map.get("project_diagnostics_complete"));
+        String diagnosticStatus = (String) map.get("diagnostic_delta_status");
+        out.put("new_errors", "known".equals(diagnosticStatus)
+                ? map.get("new_error_count") : diagnosticStatus);
+        addDiagnosticDeltaStatus(out, diagnosticStatus);
+        out.put("baseline_builders_busy", map.get("baseline_builders_busy"));
+        out.put("builders_busy", map.get("builders_busy"));
+        out.put("static_verdict", Boolean.TRUE.equals(map.get("builders_busy"))
+                ? "builders_running" : errors > 0 ? "errors_present"
+                : "explicit_files".equals(map.get("diagnostic_scope")) ? "selected_markers_clear" : "current_markers_clear");
+        out.put("runtime_verified", false);
+        if (map.containsKey("scenario")) out.put("scenario", map.get("scenario"));
+        out.put("scenario_sources_match", map.getOrDefault("scenario_sources_match", "not_verified"));
+        var sample = diagnostics.stream().limit(5).toList();
+        out.put("diagnostics_sample", sample.stream().map(row -> {
+            var summary = new LinkedHashMap<>(row);
+            String message = String.valueOf(summary.get("message"));
+            if (message.length() > 400) {
+                summary.put("message", message.substring(0, 400));
+                summary.put("message_truncated", true);
+            }
+            return summary;
+        }).toList());
+        out.put("next_tool", "edt_check");
+        out.put("next_actions", List.of("details", "start", "baseline"));
+        out.put("writes_database", false);
+        return out;
+    }
+
+    private static long errorCount(List<Map<String,Object>> rows) {
+        return rows.stream().filter(row -> ((Number) row.get("severity")).intValue() == IMarker.SEVERITY_ERROR).count();
+    }
+
+    private static void addDiagnosticDeltaStatus(Map<String,Object> result, String status) {
+        boolean known = "known".equals(status);
+        result.put("new_diagnostics_known", known);
+        if (!known) result.put("new_diagnostics_unknown_reason", status);
+        if ("unknown_legacy_baseline".equals(status)) {
+            result.put("diagnostic_next_action", "Capture a new baseline with edt_check action=baseline.");
+        }
+    }
+
+    public Map<String,Object> details(String project, String id, String section, int offset, int limit)
+            throws Exception {
+        if (offset < 0 || limit < 1 || limit > ChangeCheckSnapshots.PAGE_SIZE
+                || !ChangeCheckSnapshots.SECTIONS.contains(section)) {
+            throw new IllegalArgumentException("Invalid detail page");
+        }
+        var page = snapshots.page(id, project, section, offset, limit);
+        var result = new LinkedHashMap<String,Object>(Map.of("check_id", id, "section", section,
+                "total", page.total(), "items", page.items(), "offset", offset,
+                "has_more", (long) offset + page.items().size() < page.total()));
+        if (("diagnostics_added".equals(section) || "diagnostics_removed".equals(section))
+                && page.diagnosticDeltaStatus() != null) {
+            addDiagnosticDeltaStatus(result, page.diagnosticDeltaStatus());
+        }
+        return result;
+    }
+
+    private record MarkerKey(Object path, int line, int severity, Object message, Object type, Object code) { }
+
+    private static MarkerKey markerKey(Map<String,Object> marker) {
+        return new MarkerKey(marker.get("path"), ((Number)marker.get("line")).intValue(),
+                ((Number)marker.get("severity")).intValue(), marker.get("message"), marker.get("type"),
+                marker.get("code"));
+    }
+
     static List<Map<String,Object>> inspectFiles(Path root,Collection<String> paths)throws Exception {
         if(paths.size()>2000)throw new IllegalArgumentException("Too many files");List<Map<String,Object>> rows=new ArrayList<>();long remaining=64L*1024*1024;
         for(String rel:paths){Path file=root.resolve(rel).normalize();if(rel.isBlank()||Path.of(rel).isAbsolute()||!file.startsWith(root)||Arrays.asList(rel.replace('\\','/').split("/")).contains(".."))throw new IllegalArgumentException("Use project-relative source paths");if(Files.exists(file)&&!file.toRealPath().startsWith(root))throw new IllegalArgumentException("Source link escapes project");String hash="missing",state="absent";long size=0;
