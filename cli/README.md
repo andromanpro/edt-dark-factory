@@ -214,17 +214,28 @@ plugin; there is no automatic downgrade migration back to plaintext.
 
 `edt start` requires an existing workspace. Before launch it canonicalizes the
 workspace, rejects an existing `.metadata/.lock`, verifies that the requested
-loopback port can be bound, and selects a validated `1cedtcli`/`1cedt` launcher.
+loopback port can be bound, and selects a validated Equinox `1cedt` launcher.
 It then starts:
 
 ```text
-1cedtcli -nosplash -application com.codepilot1c.core.headless -data WORKSPACE -vmargs ...
+1cedt -nosplash -application com.codepilot1c.core.headless -data WORKSPACE -vmargs ...
 ```
 
 The process receives MCP bind/port properties plus a UUID instance ID, owner
 `cli`, and registry directory. Standard output and error are appended to the
-instance log. The start command polls `/health/ready`; early exit or readiness
-timeout terminates the process it just created and returns exit code `4`.
+instance log. By default the command waits for every open project through
+`/health/ready`. Pass `--project "ExtensionName"` to wait for that project and
+its transitive EDT dependencies only. The command checks the server's scope
+confirmation so older hosts cannot silently satisfy a scoped request.
+
+The first HTTP response is expected within 180 seconds (`--http-timeout`).
+After the first 503, a change in the pending project list or CPU activity in
+the launched process and its children extends the 300-second idle allowance
+(`--idle-timeout`). Only the server can report readiness. The overall
+`--timeout` defaults to 3600 seconds. A timeout reports `http_start`,
+`no_progress` or `overall` and the last observed stage. Early exit or a
+timeout returns exit code `4`. Cleanup targets the process started by this
+command after checking ownership.
 
 Instances are stored using atomic replacement in:
 

@@ -25,7 +25,9 @@ import com.codepilot1c.cli.platform.HostSystem;
 /** Owns CLI-started headless EDT processes and their versioned registry records. */
 public final class EdtSupervisor {
     public static final int DEFAULT_PORT = 8765;
-    public static final Duration DEFAULT_START_TIMEOUT = Duration.ofSeconds(120);
+    public static final Duration DEFAULT_START_TIMEOUT = Duration.ofHours(1);
+    private static final Duration DEFAULT_HTTP_TIMEOUT = Duration.ofSeconds(180);
+    private static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofMinutes(5);
     public static final Duration DEFAULT_STOP_TIMEOUT = Duration.ofSeconds(10);
     private static final Duration POLL_INTERVAL = Duration.ofMillis(100);
     private static final Duration STARTING_WINDOW = Duration.ofSeconds(30);
@@ -77,6 +79,13 @@ public final class EdtSupervisor {
     public StartResult start(StartRequest request) throws SupervisorException {
         if (request.port() < 1 || request.port() > 65535) {
             throw failure(ExitCodes.USAGE, "invalid_port", "port must be between 1 and 65535");
+        }
+        if (request.project() != null && (request.project().isBlank() || request.project().length() > 255
+                || request.project().indexOf('/') >= 0 || request.project().indexOf('\\') >= 0)) {
+            throw failure(ExitCodes.USAGE, "invalid_project", "an exact EDT project name is required");
+        }
+        if (!validTimeout(request.httpTimeout()) || !validTimeout(request.idleTimeout())) {
+            throw failure(ExitCodes.USAGE, "invalid_timeout", "HTTP and idle timeouts must be positive and at most 24 hours");
         }
         if (!validTimeout(request.timeout())) {
             throw failure(ExitCodes.USAGE, "invalid_timeout", "timeout must be positive and at most 24 hours");
@@ -143,9 +152,17 @@ public final class EdtSupervisor {
                     "unable to register EDT process", diagnostics.toMap());
         }
 
-        Instant deadline = clock.instant().plus(request.timeout());
+        URI probeUri = request.project() == null ? baseUri : baseUri.resolve("/health/ready?project="
+                + java.net.URLEncoder.encode(request.project(), java.nio.charset.StandardCharsets.UTF_8));
+        Instant now = clock.instant();
+        Instant deadline = now.plus(request.timeout());
+        Instant firstAnswerDeadline = now.plus(request.httpTimeout());
+        Instant idleDeadline = now.plus(request.idleTimeout());
+        Instant nextSample = now;
+        String lastStage = null;
+        long lastCpu = -1;
         while (true) {
-            ProbeResult probe = readiness.probe(baseUri);
+            ProbeResult probe = readiness.probe(probeUri);
             diagnostics.record(probe);
             if (probe.reachable()) return new StartResult(record, "ready", probe.httpStatus(), probe.detail());
             if (!process.isAlive()) {
@@ -154,14 +171,34 @@ public final class EdtSupervisor {
                         "EDT exited before becoming ready; inspect the captured process log",
                         diagnostics.toMap());
             }
-            if (!clock.instant().isBefore(deadline)) {
+            now = clock.instant();
+            if (probe.httpStatus() == 503 && !probe.detail().equals(lastStage)) {
+                lastStage = probe.detail();
+                idleDeadline = now.plus(request.idleTimeout());
+            }
+            if (lastStage != null && !now.isBefore(nextSample)) {
+                // Activity may extend the idle allowance, never the overall deadline or a readiness verdict.
+                long cpu = process.cpuMillis();
+                if (probe.httpStatus() == 503 && lastCpu >= 0 && cpu - lastCpu >= 1000) {
+                    idleDeadline = now.plus(request.idleTimeout());
+                }
+                lastCpu = cpu;
+                nextSample = now.plusSeconds(5);
+            }
+            String exhausted = !now.isBefore(deadline) ? "overall"
+                    : lastStage == null && !now.isBefore(firstAnswerDeadline) ? "http_start"
+                    : lastStage != null && !now.isBefore(idleDeadline) ? "no_progress" : null;
+            if (exhausted != null) {
+                diagnostics.timeoutStage = exhausted;
                 terminateOwnedStart(process, instanceId, launchedAt, diagnostics);
                 deleteQuietly(instanceId);
                 throw new SupervisorException(ExitCodes.EDT_UNAVAILABLE, "readiness_timeout",
                         "EDT did not become ready before timeout; inspect the captured process log",
                         diagnostics.toMap());
             }
-            try { wait.pause(POLL_INTERVAL); }
+            Duration remaining = Duration.between(now, deadline);
+            Duration interval = lastStage == null ? POLL_INTERVAL : Duration.ofSeconds(1);
+            try { wait.pause(remaining.compareTo(interval) < 0 ? remaining : interval); }
             catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 terminateOwnedStart(process, instanceId, launchedAt, diagnostics);
@@ -405,6 +442,7 @@ public final class EdtSupervisor {
         private final EdtInstallation installation;
         private ProbeResult lastProbe;
         private String cleanup;
+        private String timeoutStage;
 
         StartDiagnostics(String instanceId, Path workspace, int port, Path logFile, URI baseUri,
                 EdtInstallation installation) {
@@ -429,6 +467,7 @@ public final class EdtSupervisor {
             value.put("readinessUrl", baseUri.toASCIIString());
             value.put("edtHome", installation.home());
             value.put("launcherKind", installation.kind().token());
+            if (timeoutStage != null) value.put("timeoutStage", timeoutStage);
             if (cleanup != null) {
                 value.put("cleanup", cleanup);
             }
@@ -450,7 +489,11 @@ public final class EdtSupervisor {
      *     "a JRE must be available" dialog, producing an alive process, an empty log and a readiness
      *     timeout. Supplying the JVM explicitly is the only deterministic way out.
      */
-    public record StartRequest(String workspace, String edtHome, int port, Duration timeout, String vm) {
+    public record StartRequest(String workspace, String edtHome, int port, Duration timeout, String vm,
+                               String project, Duration httpTimeout, Duration idleTimeout) {
+        public StartRequest(String workspace, String edtHome, int port, Duration timeout, String vm) {
+            this(workspace, edtHome, port, timeout, vm, null, DEFAULT_HTTP_TIMEOUT, DEFAULT_IDLE_TIMEOUT);
+        }
         /** Source-compatible constructor for callers that let the launcher resolve its own JVM. */
         public StartRequest(String workspace, String edtHome, int port, Duration timeout) {
             this(workspace, edtHome, port, timeout, null);

@@ -25,8 +25,14 @@ final class EdtStartCommand implements Callable<Integer> {
     private String edtHome;
     @Option(names = "--port", defaultValue = "8765", description = "Loopback MCP HTTP port (default: ${DEFAULT-VALUE}).")
     private int port;
-    @Option(names = "--timeout", defaultValue = "120", description = "Readiness timeout in seconds.")
-    private long timeoutSeconds;
+    @Option(names = "--timeout", description = "Overall readiness limit in seconds (default: 3600).")
+    private long timeoutSeconds = EdtSupervisor.DEFAULT_START_TIMEOUT.toSeconds();
+    @Option(names = "--project", description = "Wait only for this EDT project and its dependencies.")
+    private String project;
+    @Option(names = "--http-timeout", defaultValue = "180", description = "Seconds until the first health response.")
+    private long httpTimeout;
+    @Option(names = "--idle-timeout", defaultValue = "300", description = "Seconds without build activity.")
+    private long idleTimeout;
     @Option(names = "--vm", description = "JVM the Eclipse launcher must use; needed when the EDT "
             + "installation ships no -vm and the host default JVM has a different architecture.")
     private String vm;
@@ -36,7 +42,8 @@ final class EdtStartCommand implements Callable<Integer> {
     @Override public Integer call() {
         try {
             StartResult started = root.services().supervisor().start(new EdtSupervisor.StartRequest(
-                    workspace, edtHome, port, Duration.ofSeconds(timeoutSeconds), vm));
+                    workspace, edtHome, port, Duration.ofSeconds(timeoutSeconds), vm, project,
+                    Duration.ofSeconds(httpTimeout), Duration.ofSeconds(idleTimeout)));
             InstanceRecord instance = started.instance();
             Map<String, Object> result = new LinkedHashMap<>();
             result.put("command", "edt start");

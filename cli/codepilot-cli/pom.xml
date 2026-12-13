@@ -16,6 +16,10 @@
     <packaging>jar</packaging>
     <name>CodePilot CLI executable</name>
 
+    <properties>
+        <jline.version>3.30.17</jline.version>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>com.codepilot1c</groupId>
@@ -40,17 +44,17 @@
         <dependency>
             <groupId>org.jline</groupId>
             <artifactId>jline-terminal</artifactId>
-            <version>3.26.3</version>
+            <version>${jline.version}</version>
         </dependency>
         <dependency>
             <groupId>org.jline</groupId>
             <artifactId>jline-reader</artifactId>
-            <version>3.26.3</version>
+            <version>${jline.version}</version>
         </dependency>
         <dependency>
             <groupId>org.jline</groupId>
             <artifactId>jline-terminal-jni</artifactId>
-            <version>3.26.3</version>
+            <version>${jline.version}</version>
         </dependency>
         <dependency>
             <groupId>junit</groupId>

@@ -23,6 +23,16 @@ public final class DefaultProcessAccess implements ProcessLauncher, ProcessHandl
     private record JavaProcessHandle(ProcessHandle delegate) implements ProcessHandleFacade {
         @Override public long pid() { return delegate.pid(); }
         @Override public boolean isAlive() { return delegate.isAlive(); }
+        @Override public long cpuMillis() {
+            try (var children = delegate.children()) {
+                return java.util.stream.Stream.concat(java.util.stream.Stream.of(delegate), children)
+                        .map(ProcessHandle::info).map(ProcessHandle.Info::totalCpuDuration)
+                        .flatMap(Optional::stream).mapToLong(java.time.Duration::toMillis)
+                        .reduce(Long::sum).orElse(-1);
+            } catch (SecurityException unavailable) {
+                return -1;
+            }
+        }
         @Override public boolean destroy() { return delegate.destroy(); }
         @Override public boolean destroyForcibly() { return delegate.destroyForcibly(); }
         @Override public Optional<String> commandLine() { return delegate.info().commandLine(); }

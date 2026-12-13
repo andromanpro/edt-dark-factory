@@ -121,7 +121,7 @@ public final class McpSemanticReadinessProbe {
             return McpReadiness.notReady("projectStatus: EDT project readiness lookup failed", projects); //$NON-NLS-1$
         }
         if (projects.stream().anyMatch(project -> !"ready".equals(project.state()))) { //$NON-NLS-1$
-            return McpReadiness.starting("projects: semantic project readiness is still pending", projects); //$NON-NLS-1$
+            return McpReadiness.starting(McpReadiness.PENDING_PROJECTS, projects); //$NON-NLS-1$
         }
 
         return McpReadiness.available(projects);

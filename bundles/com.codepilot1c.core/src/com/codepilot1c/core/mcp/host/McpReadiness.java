@@ -16,6 +16,21 @@ public record McpReadiness(
         String services,
         List<ProjectReadiness> projects) {
 
+    public static final String PENDING_PROJECTS = "projects: semantic project readiness is still pending";
+
+    public McpReadiness forFamily(List<String> required) {
+        if (required == null || required.isEmpty()) return notReady("projectStatus: missing family");
+        var selected = projects.stream().filter(p -> required.contains(p.name())).toList();
+        if (!ready && !(PENDING_PROJECTS.equals(reason) && "starting".equals(services))) {
+            return new McpReadiness(false, reason, services, selected);
+        }
+        if (required.stream().anyMatch(name -> selected.stream().filter(p -> p.name().equals(name)).count() != 1)) {
+            return starting("projectStatus: missing or ambiguous dependency", selected);
+        }
+        return selected.stream().allMatch(item -> "ready".equals(item.state()))
+                ? available(selected) : starting(PENDING_PROJECTS, selected);
+    }
+
     private static final Set<String> VALID_SERVICE_STATES = Set.of("ready", "starting", "degraded"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
 
     public McpReadiness {

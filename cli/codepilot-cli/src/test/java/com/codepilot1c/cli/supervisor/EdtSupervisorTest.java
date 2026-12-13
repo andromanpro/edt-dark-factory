@@ -34,6 +34,60 @@ import com.codepilot1c.cli.supervisor.EdtSupervisor.StopRequest;
 public class EdtSupervisorTest {
     private static final String ID = "11111111-2222-3333-4444-555555555555";
 
+    @Test public void activeLargeProjectMayContinueWhileIdleHostTimesOut() throws Exception {
+        Fixture busy = new Fixture();
+        busy.process.active = true;
+        busy.probe = uri -> busy.waitCalls < 242
+                ? new ProbeResult(false, 503, "base=building")
+                : new ProbeResult(true, 200, "ready");
+        var request = new StartRequest("/workspace", "/edt", 9123, Duration.ofMinutes(10), null,
+                null, Duration.ofSeconds(3), Duration.ofSeconds(10));
+        assertEquals("ready", busy.supervisor().start(request).state());
+        assertFalse(busy.process.destroyCalled);
+        Fixture idle = new Fixture();
+        idle.probe = uri -> new ProbeResult(false, 503, "base=building");
+        var timeout = assertThrows(SupervisorException.class, () -> idle.supervisor().start(request));
+        assertEquals("no_progress", timeout.details().get("timeoutStage"));
+        assertTrue(timeout.details().get("lastProbe").toString().contains("base=building"));
+        assertTrue(idle.process.destroyCalled);
+    }
+
+    @Test public void noHttpAndActiveButOverBudgetAreDifferentFailures() {
+        var request = new StartRequest("/workspace", "/edt", 9123, Duration.ofSeconds(12), null,
+                null, Duration.ofSeconds(2), Duration.ofSeconds(10));
+        Fixture dead = new Fixture();
+        dead.probe = uri -> new ProbeResult(false, 0, "offline");
+        assertEquals("http_start", assertThrows(SupervisorException.class,
+                () -> dead.supervisor().start(request)).details().get("timeoutStage"));
+        Fixture busy = new Fixture();
+        busy.process.active = true;
+        busy.probe = uri -> new ProbeResult(false, 503, "base=building");
+        assertEquals("overall", assertThrows(SupervisorException.class,
+                () -> busy.supervisor().start(request)).details().get("timeoutStage"));
+    }
+
+    @Test public void scopedHealthRequiresAnExplicitReplyForTheRequestedFamily() throws Exception {
+        Fixture fixture = new Fixture();
+        var request = new StartRequest("/workspace", "/edt", 9123, Duration.ofSeconds(30), null,
+                "Тест ERP", Duration.ofSeconds(2), Duration.ofSeconds(10));
+        fixture.probe = uri -> {
+            assertEquals("/health/ready", uri.getPath());
+            assertEquals("project=Тест+ERP", uri.getQuery());
+            String ok = """
+                    {"ready":true, "services":"ready","scopeProject":"Тест ERP",
+                     "projects":[{"name":"Тест ERP","state":"ready"},{"name":"ERP","state":"ready"}]}
+                    """;
+            assertFalse(com.codepilot1c.cli.EndpointProbe.interpret(uri, 200, "{}").reachable());
+            assertFalse(com.codepilot1c.cli.EndpointProbe.interpret(uri, 200, ok.replace("Тест ERP","other")).reachable());
+            assertFalse(com.codepilot1c.cli.EndpointProbe.interpret(uri, 200,
+                    ok.replace("\"ERP\",\"state\":\"ready\"", "\"ERP\",\"state\":\"building\"")).reachable());
+            return com.codepilot1c.cli.EndpointProbe.interpret(uri, 200, ok);
+        };
+        var result = fixture.supervisor().start(request);
+        assertEquals("ready", result.state());
+        assertFalse(result.instance().baseUrl().contains("project="));
+    }
+
     @Test public void startsHeadlessProcessRegistersItAndWaitsForReadinessWithoutSleeping() throws Exception {
         Fixture fixture = new Fixture();
         AtomicInteger probes = new AtomicInteger();
@@ -262,6 +316,9 @@ public class EdtSupervisorTest {
     private static final class FakeProcess implements ProcessHandleFacade {
         final long pid;
         boolean alive = true;
+        boolean active;
+        long cpuMillis;
+        @Override public long cpuMillis() { return active ? (cpuMillis += 3000) : 0; }
         boolean destroyStops = true;
         boolean destroyCalled;
         boolean forceCalled;

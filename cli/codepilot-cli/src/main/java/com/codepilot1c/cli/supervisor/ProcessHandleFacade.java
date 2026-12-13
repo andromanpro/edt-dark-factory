@@ -8,6 +8,8 @@ import java.util.Optional;
 public interface ProcessHandleFacade {
     long pid();
     boolean isAlive();
+    /** Optional signal used only for the process started by this invocation. */
+    default long cpuMillis() { return -1; }
     boolean destroy();
     boolean destroyForcibly();
     Optional<String> commandLine();

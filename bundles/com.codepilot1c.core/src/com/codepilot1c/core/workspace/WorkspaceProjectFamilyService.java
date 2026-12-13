@@ -106,32 +106,55 @@ public final class WorkspaceProjectFamilyService {
     private static Map<String, Project> snapshot(IWorkspace workspace) throws IOException, CoreException {
         var projects = new TreeMap<String, Project>();
         for (IProject project : workspace.getRoot().getProjects()) {
-            if (project.getLocation() == null) {
-                throw new IllegalStateException("Project has no local location: " + project.getName());
-            }
-            Path location = project.getLocation().toFile().toPath();
-            var dependencies = new TreeSet<String>();
-            var description = project.isOpen() ? project.getDescription()
-                    : workspace.loadProjectDescription(project.getLocation().append(".project"));
-            for (IProject reference : description.getReferencedProjects()) {
-                dependencies.add(reference.getName());
-            }
-            for (IProject reference : description.getDynamicReferences()) {
-                dependencies.add(reference.getName());
-            }
-            Path manifest = location.resolve("DT-INF/PROJECT.PMF");
-            if (Files.exists(manifest)) {
-                try (var input = Files.newInputStream(manifest)) {
-                    String base = new Manifest(input).getMainAttributes().getValue("Base-Project");
-                    if (base != null && !base.isBlank()) {
-                        dependencies.add(base.strip());
-                    }
-                }
-            }
-            projects.put(project.getName(), new Project(project.isOpen(), List.copyOf(dependencies),
-                    location.toAbsolutePath().normalize().toString()));
+            projects.put(project.getName(), describe(workspace, project));
         }
         return projects;
+    }
+
+    /** Walk only the requested dependency closure. Never open, close or import during a health check. */
+    public static List<String> requiredProjects(String name) throws IOException, CoreException {
+        var workspace = ResourcesPlugin.getWorkspace();
+        var nodes = new TreeMap<String, Project>();
+        var pending = new java.util.ArrayDeque<String>();
+        pending.add(name);
+        while (!pending.isEmpty()) {
+            String next = pending.remove();
+            if (nodes.containsKey(next)) continue;
+            IProject project = workspace.getRoot().getProject(next);
+            if (!project.isAccessible()) throw new IllegalStateException("Closed or missing dependency: " + next);
+            Project node = describe(workspace, project);
+            nodes.put(next, node);
+            pending.addAll(node.dependencies());
+        }
+        var ordered = new LinkedHashSet<String>();
+        visit(name, nodes, new LinkedHashSet<>(), ordered, null);
+        return List.copyOf(ordered);
+    }
+
+    private static Project describe(IWorkspace workspace, IProject project) throws IOException, CoreException {
+        if (project.getLocation() == null) {
+            throw new IllegalStateException("Project has no local location: " + project.getName());
+        }
+        Path location = project.getLocation().toFile().toPath();
+        var dependencies = new TreeSet<String>();
+        var description = project.isOpen() ? project.getDescription()
+                : workspace.loadProjectDescription(project.getLocation().append(".project"));
+        for (IProject reference : description.getReferencedProjects()) {
+            dependencies.add(reference.getName());
+        }
+        for (IProject reference : description.getDynamicReferences()) {
+            dependencies.add(reference.getName());
+        }
+        Path manifest = location.resolve("DT-INF/PROJECT.PMF");
+        if (Files.exists(manifest)) {
+            try (var input = Files.newInputStream(manifest)) {
+                String base = new Manifest(input).getMainAttributes().getValue("Base-Project");
+                if (base != null && !base.isBlank()) {
+                    dependencies.add(base.strip());
+                }
+            }
+        }
+        return new Project(project.isOpen(), List.copyOf(dependencies), location.toAbsolutePath().normalize().toString());
     }
 
     static Plan plan(List<String> roots, Map<String, Project> projects, List<String> blockers) {

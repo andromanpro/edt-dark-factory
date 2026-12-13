@@ -24,9 +24,9 @@ public class ShadedJarContentIT {
             assertEntry(jar, "org/jline/nativ/Mac/arm64/libjlinenative.jnilib");
             assertEntry(jar, "org/jline/nativ/Windows/x86_64/jlinenative.dll");
 
-            assertProvider(jar, "META-INF/services/org/jline/terminal/provider/exec",
+            assertProvider(jar, "META-INF/jline/providers/exec",
                     "org.jline.terminal.impl.exec.ExecTerminalProvider");
-            assertProvider(jar, "META-INF/services/org/jline/terminal/provider/jni",
+            assertProvider(jar, "META-INF/jline/providers/jni",
                     "org.jline.terminal.impl.jni.JniTerminalProvider");
         }
     }
@@ -39,6 +39,13 @@ public class ShadedJarContentIT {
         ZipEntry entry = jar.getEntry(path);
         assertNotNull("missing provider metadata " + path, entry);
         String content = new String(jar.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8);
-        assertTrue("missing provider " + implementation, content.contains("class = " + implementation));
+        assertTrue("missing provider " + implementation, content.lines().map(String::strip).anyMatch(implementation::equals));
+        String spi = "META-INF/services/org.jline.terminal.spi.TerminalProvider";
+        assertEntry(jar, spi);
+        try (var stream = jar.getInputStream(jar.getEntry(spi))) {
+            String services = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            assertTrue("service provider missing from shaded jar " + implementation,
+                    services.lines().map(String::strip).anyMatch(implementation::equals));
+        }
     }
 }

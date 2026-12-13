@@ -518,7 +518,29 @@ public class McpHostHttpTransport implements IMcpHostTransport {
                 return;
             }
             McpReadiness readiness = router.readiness();
+            String query = exchange.getRequestURI().getRawQuery();
+            String project = null;
+            if (query != null && query.startsWith("project=")) {
+                if (query.contains("&") || query.length() > 4096) {
+                    writeJson(exchange, 400, Map.of("error", "invalid_project"));
+                    return;
+                }
+                try {
+                    project = java.net.URLDecoder.decode(query.substring(8), java.nio.charset.StandardCharsets.UTF_8);
+                    if (project.isBlank() || project.indexOf('/') >= 0 || project.indexOf('\\') >= 0) {
+                        throw new IllegalArgumentException("Invalid project");
+                    }
+                    var family = com.codepilot1c.core.workspace.WorkspaceProjectFamilyService.requiredProjects(project);
+                    readiness = readiness.forFamily(family);
+                } catch (IllegalArgumentException invalid) {
+                    writeJson(exchange, 400, Map.of("error", "invalid_project"));
+                    return;
+                } catch (Exception | LinkageError unavailable) {
+                    readiness = McpReadiness.starting("projectStatus: project or dependency unavailable");
+                }
+            }
             Map<String, Object> response = new LinkedHashMap<>(readiness.asHealthResponse());
+            if (project != null) response.put("scopeProject", project);
             boolean llmAvailable = llmBroker.isEnabled();
             response.put("llmBrokerStatus", llmAvailable ? "available" : "disabled"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
             if (llmAvailable) {
