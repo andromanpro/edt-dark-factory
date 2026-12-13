@@ -160,6 +160,42 @@ public final class TrackerAutomation implements AutoCloseable {
         }
     }
 
+    static void validateDelivery(String prefix, String commit, List<TrackerWorkflow.Attachment> attachments,
+                                 String approved) throws IOException {
+        if (commit != null) {
+            URI uri;
+            try {
+                uri = URI.create(commit);
+            } catch (IllegalArgumentException malformed) {
+                throw new IOException("Invalid Git commit URL", malformed);
+            }
+            if (prefix == null || !prefix.endsWith("/") || !commit.startsWith(prefix)
+                    || !commit.substring(prefix.length()).matches("[a-f0-9]{40}(?:[a-f0-9]{24})?")
+                    || uri.getHost() == null || uri.getUserInfo() != null || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null || !List.of("http", "https").contains(uri.getScheme())) {
+                throw new IOException("Delivery commit is outside the assigned Git repository or has an invalid ID");
+            }
+        }
+        if (attachments.isEmpty()) {
+            if (commit == null) throw new IOException("The delivery requires a commit link or attachments");
+            return;
+        }
+        var binaries = attachments.stream()
+                .filter(file -> filename(file).matches(".*\\.(epf|erf|zip|cfe)")).toList();
+        if (binaries.size() != 1 || !binaries.get(0).sha256().equals(approved)) {
+            throw new IOException("Provide one approved binary or combine all deliverables into one approved ZIP");
+        }
+        boolean instruction = attachments.stream().anyMatch(file -> filename(file).matches("instructions\\.(md|pdf|docx)"));
+        boolean analysis = attachments.stream().anyMatch(file -> filename(file).matches("analysis\\.(md|pdf|docx)"));
+        if (!instruction || !analysis) {
+            throw new IOException("Delivery must contain the approved binary, its instructions and analysis");
+        }
+    }
+
+    private static String filename(TrackerWorkflow.Attachment attachment) {
+        return attachment.path().getFileName().toString().toLowerCase(Locale.ROOT);
+    }
+
     private static final class Pipeline implements TrackerWorkflow.Pipeline {
         private final Settings settings;
         private final Path project;
@@ -280,27 +316,7 @@ public final class TrackerAutomation implements AutoCloseable {
                 }
             }
             String commit = receipt.has("commit_url") ? required(receipt, "commit_url") : null;
-            if (commit != null) {
-                String prefix = settings.commitPrefix();
-                URI uri = URI.create(commit);
-                if (prefix == null || !prefix.endsWith("/") || !commit.startsWith(prefix)
-                        || !commit.substring(prefix.length()).matches("[a-f0-9]{40,64}")
-                        || uri.getUserInfo() != null || !List.of("http", "https").contains(uri.getScheme())) {
-                    throw new IOException("Delivery commit is outside the assigned Git repository");
-                }
-            }
-            if (attachments.isEmpty() && commit == null) {
-                throw new IOException("The delivery requires a commit link or attachments");
-            }
-            if (!attachments.isEmpty()) {
-                boolean binary = attachments.stream().anyMatch(file -> file.sha256().equals(approved)
-                        && filename(file).matches(".*\\.(epf|erf|zip|cfe)"));
-                boolean instruction = attachments.stream().anyMatch(file -> filename(file).matches("instructions\\.(md|pdf|docx)"));
-                boolean analysis = attachments.stream().anyMatch(file -> filename(file).matches("analysis\\.(md|pdf|docx)"));
-                if (!binary || !instruction || !analysis) {
-                    throw new IOException("Delivery must contain the approved binary, its instructions and analysis");
-                }
-            }
+            validateDelivery(settings.commitPrefix(), commit, attachments, approved);
             String summary = "Поставка EDT Dark Factory по заданию " + job + ".\n"
                     + "YAxUnit: " + notes.getAsJsonArray("yaxunit_cases").size() + ". Сценарии интерфейса: "
                     + notes.getAsJsonArray("ui_cases").size() + ".\nSHA-256 принятого результата: " + approved + ".";
@@ -316,9 +332,7 @@ public final class TrackerAutomation implements AutoCloseable {
                     publication.commit(), publication.manifestSha256(), publication.reviewReport());
         }
 
-        private static String filename(TrackerWorkflow.Attachment attachment) {
-            return attachment.path().getFileName().toString().toLowerCase(Locale.ROOT);
-        }
+
     }
 
     private static String required(JsonObject object, String key) {

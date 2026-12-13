@@ -159,7 +159,89 @@ public class JiraCloudBoardTest {
         }
     }
 
+    @Test
+    public void visitsSecondPageWhenTheFirst25CardsBelongToOtherProjects() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            var board = fixture.board();
+            board.bindTarget("ERP");
+            fixture.foreignPages = 1;
+            assertEquals(List.of("26"), board.ready());
+            assertEquals(2, fixture.queries);
+        } finally {
+            fixture.server.stop(0);
+        }
+    }
+
+    @Test
+    public void boundsOnePollAndResumesFromTheLastForeignPage() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            var board = fixture.board();
+            board.bindTarget("ERP");
+            fixture.foreignPages = 9;
+            assertTrue(board.ready().isEmpty());
+            assertTrue(fixture.queries > 0 && fixture.queries < 10);
+            assertEquals(List.of("226"), board.ready());
+            assertEquals(10, fixture.queries);
+        } finally {
+            fixture.server.stop(0);
+        }
+    }
+
+    @Test
+    public void repeatedPageTokenFailsAndNextPollRestarts() throws Exception {
+        Fixture fixture = new Fixture();
+        try {
+            var board = fixture.board();
+            board.bindTarget("ERP");
+            fixture.foreignPages = 2;
+            fixture.repeatToken = true;
+            assertThrows(IOException.class, board::ready);
+            assertEquals(2, fixture.queries);
+            fixture.repeatToken = false;
+            assertEquals(List.of("51"), board.ready());
+            assertEquals(5, fixture.queries);
+        } finally {
+            fixture.server.stop(0);
+        }
+    }
+
+    @Test
+    public void verifiesRepositoryAndFullGitIdBeforeAnyPublication() throws Exception {
+        String prefix = "https://git.example.test/org/repository/commit/";
+        for (int size : List.of(39, 41, 63, 65)) {
+            assertThrows(IOException.class, () ->
+                    TrackerAutomation.validateDelivery(prefix, prefix + "a".repeat(size), List.of(), "ignored"));
+        }
+        for (int size : List.of(40, 64)) {
+            TrackerAutomation.validateDelivery(prefix, prefix + "f".repeat(size), List.of(), "ignored");
+        }
+        assertThrows(IOException.class, () -> TrackerAutomation.validateDelivery(prefix,
+                "https://git.example.test/other/commit/" + "f".repeat(40), List.of(), "ignored"));
+    }
+
+    @Test
+    public void rejectsSecondBinaryBeforeFirstUploadAndAllowsAnApprovedBundle() throws Exception {
+        String hash = "a".repeat(64);
+        var one = new TrackerWorkflow.Attachment(java.nio.file.Path.of("result.cfe"), hash);
+        var two = new TrackerWorkflow.Attachment(java.nio.file.Path.of("other.ERF"), "b".repeat(64));
+        var instructions = new TrackerWorkflow.Attachment(java.nio.file.Path.of("instructions.pdf"), hash);
+        var analysis = new TrackerWorkflow.Attachment(java.nio.file.Path.of("analysis.md"), hash);
+        assertThrows(IOException.class, () -> TrackerAutomation.validateDelivery(null, null,
+                List.of(one, two, instructions, analysis), hash));
+        assertThrows(IOException.class, () -> TrackerAutomation.validateDelivery(null, null,
+                List.of(two, instructions, analysis), hash));
+        var zip = new TrackerWorkflow.Attachment(java.nio.file.Path.of("delivery.ZIP"), hash);
+        TrackerAutomation.validateDelivery(null, null, List.of(zip, instructions, analysis), hash);
+        String prefix = "https://git.example.test/org/repository/commit/";
+        TrackerAutomation.validateDelivery(prefix, prefix + "a".repeat(40), List.of(one, instructions, analysis), hash);
+    }
+
     private static final class Fixture {
+        private int foreignPages;
+        private int queries;
+        private boolean repeatToken;
         private final byte[] artifact = "binary delivery data for the REST test".getBytes(StandardCharsets.UTF_8);
         private final HttpServer server;
         private final JsonArray comments = new JsonArray();
@@ -195,7 +277,30 @@ public class JiraCloudBoardTest {
                 }
                 switch (path) {
                     case "/search/jql" -> {
-                        String jql = input(request).get("jql").getAsString();
+                        var query = input(request);
+                        String jql = query.get("jql").getAsString();
+                        queries++;
+                        if (foreignPages > 0) {
+                            int page = query.has("nextPageToken") ? query.get("nextPageToken").getAsInt() : 0;
+                            var result = new JsonObject();
+                            var issues = new JsonArray();
+                            boolean foreign = page < foreignPages;
+                            if (foreign) result.addProperty("nextPageToken", String.valueOf(repeatToken ? 1 : page + 1));
+                            result.addProperty("isLast", !foreign);
+                            for (int i = 1; i <= (foreign ? 25 : 1); i++) {
+                                var issue = new JsonObject();
+                                issue.addProperty("id", String.valueOf(page * 25 + i));
+                                var fields = new JsonObject();
+                                var labels = new JsonArray();
+                                labels.add("edf-route-" + TrackerWorkflow.sha256(foreign ? "other" : "ERP"));
+                                fields.add("labels", labels);
+                                issue.add("fields", fields);
+                                issues.add(issue);
+                            }
+                            result.add("issues", issues);
+                            reply(request, 200, result.toString());
+                            break;
+                        }
                         reply(request, jql.contains("project = PILOT AND status = 11") ? 200 : 400,
                                 "{\"issues\":[{\"id\":\"10001\"}]}");
                     }

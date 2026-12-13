@@ -14,6 +14,7 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +31,10 @@ final class JiraCloudBoard implements TrackerWorkflow.Board {
     private final String api;
     private final String authorization;
     private final String project;
+    private static final int MAX_PAGES_PER_POLL = 8;
+    private static final int MAX_CURSOR_HISTORY = 256;
+    private final HashSet<String> recentTokens = new HashSet<>();
+    private String nextPage;
     private String routeLabel;
     private final String readyStatus;
 
@@ -46,6 +51,7 @@ final class JiraCloudBoard implements TrackerWorkflow.Board {
     }
 
     void bindTarget(String identity) {
+        resetSearch();
         routeLabel = "edf-route-" + TrackerWorkflow.sha256(identity);
     }
 
@@ -58,19 +64,54 @@ final class JiraCloudBoard implements TrackerWorkflow.Board {
         return true;
     }
 
+    private void resetSearch() {
+        nextPage = null;
+        recentTokens.clear();
+    }
+
     @Override
     public List<String> ready() throws Exception {
         JsonObject query = new JsonObject();
-        query.addProperty("jql", "project = " + project + " AND status = " + readyStatus + " ORDER BY created ASC");
+        query.addProperty("jql", "project = " + project + " AND status = " + readyStatus
+                + " ORDER BY created ASC, key ASC");
         query.addProperty("maxResults", 25);
         JsonArray fields = new JsonArray();
         fields.add("key");
         fields.add("labels");
         query.add("fields", fields);
-        return json("POST", "/search/jql", query).getAsJsonArray("issues").asList().stream()
-                .map(JsonElement::getAsJsonObject)
-                .filter(issue -> !issue.has("fields") || matchesTarget(issue.getAsJsonObject("fields")))
-                .map(issue -> issue.get("id").getAsString()).toList();
+        // Keep the opaque continuation only for this board. A poll has a finite HTTP budget.
+        try {
+            for (int page = 0; page < MAX_PAGES_PER_POLL; page++) {
+                if (nextPage != null) query.addProperty("nextPageToken", nextPage);
+                JsonObject reply = json("POST", "/search/jql", query);
+                List<String> ids = reply.getAsJsonArray("issues").asList().stream()
+                        .map(JsonElement::getAsJsonObject)
+                        .filter(issue -> !issue.has("fields") || matchesTarget(issue.getAsJsonObject("fields")))
+                        .map(issue -> issue.get("id").getAsString()).distinct().toList();
+                if (!ids.isEmpty() || (reply.has("isLast") && reply.get("isLast").getAsBoolean())) {
+                    resetSearch();
+                    return ids;
+                }
+                JsonElement token = reply.get("nextPageToken");
+                if (token == null || token.isJsonNull()) {
+                    resetSearch();
+                    if (reply.has("isLast")) throw new IOException("Incomplete Jira search page without continuation");
+                    return List.of();
+                }
+                nextPage = token.getAsString();
+                if (nextPage.isBlank() || !recentTokens.add(nextPage)) {
+                    throw new IOException("Empty or repeated Jira search continuation");
+                }
+                if (recentTokens.size() == MAX_CURSOR_HISTORY) {
+                    recentTokens.clear();
+                    recentTokens.add(nextPage);
+                }
+            }
+            return List.of();
+        } catch (Exception failure) {
+            resetSearch();
+            throw failure;
+        }
     }
 
     @Override
