@@ -34,6 +34,24 @@ import com.codepilot1c.cli.supervisor.EdtSupervisor.StopRequest;
 public class EdtSupervisorTest {
     private static final String ID = "11111111-2222-3333-4444-555555555555";
 
+    @Test public void timeoutAlsoClosesOnlyTheMatchingEclipseJvm() {
+        Fixture fixture = new Fixture();
+        FakeProcess jvm = new FakeProcess(315, ID);
+        FakeProcess foreign = new FakeProcess(316, ID + "-different");
+        FakeProcess unreadable = new FakeProcess(317, ID);
+        unreadable.commandLine = null;
+        fixture.process.children = List.of(jvm, foreign, unreadable);
+        fixture.probe = uri -> new ProbeResult(false, 503, "base=building");
+        var request = new StartRequest("/workspace", "/edt", 9123, Duration.ofSeconds(2), null,
+                null, Duration.ofSeconds(2), Duration.ofSeconds(2));
+        var error = assertThrows(SupervisorException.class, () -> fixture.supervisor().start(request));
+        assertEquals("terminated", error.details().get("cleanup"));
+        assertTrue(jvm.destroyCalled);
+        assertTrue(fixture.process.destroyCalled);
+        assertFalse(foreign.destroyCalled);
+        assertFalse(unreadable.destroyCalled);
+    }
+
     @Test public void activeLargeProjectMayContinueWhileIdleHostTimesOut() throws Exception {
         Fixture busy = new Fixture();
         busy.process.active = true;
@@ -322,6 +340,8 @@ public class EdtSupervisorTest {
         boolean destroyStops = true;
         boolean destroyCalled;
         boolean forceCalled;
+        List<ProcessHandleFacade> children = List.of();
+        @Override public List<ProcessHandleFacade> children() { return children; }
         String commandLine;
         FakeProcess(long pid, String instanceId) {
             this.pid = pid;

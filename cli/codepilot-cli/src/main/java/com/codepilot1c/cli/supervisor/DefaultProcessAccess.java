@@ -33,6 +33,16 @@ public final class DefaultProcessAccess implements ProcessLauncher, ProcessHandl
                 return -1;
             }
         }
+        @Override public List<ProcessHandleFacade> children() {
+            try (var stream = delegate.children()) {
+                return stream.<ProcessHandleFacade>map(JavaProcessHandle::new).toList();
+            } catch (SecurityException unavailable) {
+                return List.of();
+            }
+        }
+        @Override public Optional<Boolean> hasInstanceMarker(String id) {
+            return ProcessHandleFacade.super.hasInstanceMarker(id).or(() -> WindowsInstanceMarker.matches(delegate, id));
+        }
         @Override public boolean destroy() { return delegate.destroy(); }
         @Override public boolean destroyForcibly() { return delegate.destroyForcibly(); }
         @Override public Optional<String> commandLine() { return delegate.info().commandLine(); }

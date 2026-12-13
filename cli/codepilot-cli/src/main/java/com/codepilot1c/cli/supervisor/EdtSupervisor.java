@@ -252,7 +252,12 @@ public final class EdtSupervisor {
                 continue;
             }
             shutdown.request(URI.create(record.baseUrl()));
-            process.destroy();
+            if (!stopMatchingChildren(process, record.instanceId(), request.timeout(), request.force())) {
+                items.add(new StopItem(record.instanceId(), record.pid(), "still_running", false));
+                complete = false;
+                continue;
+            }
+            if (process.isAlive()) process.destroy();
             boolean stopped = awaitExit(process, request.timeout());
             if (!stopped && request.force()) {
                 process.destroyForcibly();
@@ -327,7 +332,9 @@ public final class EdtSupervisor {
     public static List<String> buildCommand(String launcher, Path workspace, int port, String instanceId,
             Path registryDirectory) {
         return List.of(launcher, "-nosplash", "-application", "com.codepilot1c.core.headless", "-data",
-                workspace.toString(), "-vmargs", "-Dcodepilot.mcp.enabled=true",
+                workspace.toString(),
+                // Keep 1cedt.ini (notably the module opens used by the EDT model store on Java 25).
+                "--launcher.suppressErrors", "--launcher.appendVmargs", "-vmargs", "-Dcodepilot.mcp.enabled=true",
                 "-Dcodepilot.mcp.host.enabled=true", "-Dcodepilot.mcp.host.http.enabled=true",
                 "-Dcodepilot.mcp.host.http.bindAddress=127.0.0.1",
                 "-Dcodepilot.mcp.host.http.port=" + port, "-Dcodepilot.instance.id=" + instanceId,
@@ -356,12 +363,13 @@ public final class EdtSupervisor {
             diagnostics.recordCleanup("skipped_unverified_identity");
             return;
         }
-        process.destroy();
+        boolean childrenStopped = stopMatchingChildren(process, instanceId, DEFAULT_STOP_TIMEOUT, true);
+        if (process.isAlive()) process.destroy();
         if (!awaitExit(process, DEFAULT_STOP_TIMEOUT) && process.isAlive()) {
             process.destroyForcibly();
             awaitExit(process, DEFAULT_STOP_TIMEOUT);
         }
-        diagnostics.recordCleanup("terminated");
+        diagnostics.recordCleanup(childrenStopped && !process.isAlive() ? "terminated" : "still_running");
     }
 
     /**
@@ -376,11 +384,8 @@ public final class EdtSupervisor {
      */
     private static boolean ownsProcess(ProcessHandleFacade process, String instanceId,
             Optional<Instant> launchedAt) {
-        Optional<String> commandLine = process.commandLine();
-        if (commandLine.isPresent()) {
-            String marker = "-Dcodepilot.instance.id=" + instanceId;
-            return List.of(commandLine.orElseThrow().split("\\s+")).contains(marker);
-        }
+        Optional<Boolean> marker = process.hasInstanceMarker(instanceId);
+        if (marker.isPresent()) return marker.get();
         return launchedAt.isPresent() && launchedAt.equals(process.startInstant());
     }
 
@@ -400,16 +405,25 @@ public final class EdtSupervisor {
 
     private void deleteQuietly(String id) { delete(id); }
 
-    /**
-     * Whether this PID demonstrably belongs to someone else.
-     *
-     * <p>An unreadable command line means "cannot tell", not "not ours". Since the handle came from
-     * our own launcher, treating that case as foreign would leak the process this start created, so
-     * only a command line that is present and lacks the instance marker blocks termination.</p>
-     */
+    /** A later stop has no original launch handle. Require positive identity. */
     private static boolean matches(ProcessHandleFacade process, String instanceId) {
-        String marker = "-Dcodepilot.instance.id=" + instanceId;
-        return process.commandLine().map(value -> List.of(value.split("\\s+")).contains(marker)).orElse(false);
+        return process.hasInstanceMarker(instanceId).orElse(false);
+    }
+
+    // On Windows an Eclipse launcher can spawn a second JVM and wait for it.
+    // Never infer ownership of unrelated work from the parent PID alone.
+    private boolean stopMatchingChildren(ProcessHandleFacade launcher, String id, Duration timeout, boolean force) {
+        boolean stopped = true;
+        for (var child : launcher.children()) {
+            if (!child.isAlive() || !matches(child, id)) continue;
+            child.destroy();
+            if (!awaitExit(child, timeout) && force && child.isAlive() && matches(child, id)) {
+                child.destroyForcibly();
+                awaitExit(child, timeout);
+            }
+            stopped &= !child.isAlive();
+        }
+        return stopped;
     }
 
     private static SupervisorException failure(int exitCode, String error, String message) {

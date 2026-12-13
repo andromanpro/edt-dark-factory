@@ -14,6 +14,13 @@ public interface ProcessHandleFacade {
     boolean destroyForcibly();
     Optional<String> commandLine();
 
+    default java.util.List<ProcessHandleFacade> children() { return java.util.List.of(); }
+
+    default Optional<Boolean> hasInstanceMarker(String id) {
+        String marker = "-Dcodepilot.instance.id=" + id;
+        return commandLine().map(value -> java.util.List.of(value.split("\\s+")).contains(marker));
+    }
+
     /**
      * When the operating system says this PID started, or empty when it will not say.
      *

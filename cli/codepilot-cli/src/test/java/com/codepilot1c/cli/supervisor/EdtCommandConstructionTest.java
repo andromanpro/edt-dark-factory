@@ -27,6 +27,17 @@ public class EdtCommandConstructionTest {
                 Path.of("C:\\CodePilot Data\\instances"));
     }
 
+    @Test public void hostOptionsAppendToTheBundledEdtVmArguments() {
+        List<String> command = EdtSupervisor.buildCommand("1cedt.exe", Path.of("work"), 9123, ID, Path.of("registry"));
+        int append = command.indexOf("--launcher.appendVmargs");
+        assertTrue("Replacing 1cedt.ini loses --add-opens required by the EDT model store",
+                append > 0 && append < command.indexOf("-vmargs"));
+        assertEquals(append, command.lastIndexOf("--launcher.appendVmargs"));
+        int suppress = command.indexOf("--launcher.suppressErrors");
+        assertTrue("A headless launcher must not wait for an error dialog after the JVM exits",
+                suppress > 0 && suppress < command.indexOf("-vmargs"));
+    }
+
     private static void assertCommand(String launcher, Path workspace, Path registry) {
         List<String> command = EdtSupervisor.buildCommand(launcher, workspace, 9123, ID, registry);
         assertEquals(launcher, command.get(0));
