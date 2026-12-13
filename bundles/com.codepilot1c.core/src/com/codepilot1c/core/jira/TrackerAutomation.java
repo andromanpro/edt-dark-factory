@@ -208,6 +208,12 @@ public final class TrackerAutomation implements AutoCloseable {
         }
 
         @Override
+        public String assessmentScope() {
+            return TrackerWorkflow.sha256(JSON.toJson(List.of(settings.architectProvider(),
+                    settings.architectModel(), settings.specification())));
+        }
+
+        @Override
         public TrackerWorkflow.Assessment assess(TrackerWorkflow.Issue issue, String requestId) throws Exception {
             if (issue.description().isBlank() && issue.replies().isEmpty()) {
                 return TrackerWorkflow.Assessment.ask(

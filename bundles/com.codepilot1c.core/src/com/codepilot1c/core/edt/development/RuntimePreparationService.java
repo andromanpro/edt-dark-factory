@@ -30,16 +30,65 @@ public final class RuntimePreparationService {
     private static final Gson JSON=new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     private static final Object CLAIMS=new Object();
     private static final ThreadLocal<Consumer<Map<String,Object>>> PROGRESS=new ThreadLocal<>();
-    private static final Map<String,Object> LOCKS=new ConcurrentHashMap<>();
+    private static final Object[] LOCKS = java.util.stream.IntStream.range(0, 256)
+            .mapToObj(index -> new Object()).toArray();
     private static final Set<String> ACTIVE=ConcurrentHashMap.newKeySet();
     private final Path root;private final Backend backend;
     public RuntimePreparationService(Path root,Backend backend)throws Exception{this.root=root.toAbsolutePath().normalize();this.backend=backend;Files.createDirectories(this.root);checkRoot();}
     public static RuntimePreparationService workspace()throws Exception{return new RuntimePreparationService(org.eclipse.core.resources.ResourcesPlugin.getWorkspace().getRoot().getLocation().toFile().toPath().resolve(".metadata/.plugins/com.codepilot1c.core/runtime-preparations"),new RuntimePreparationBackend());}
     private void checkRoot()throws Exception{if(!root.toRealPath().equals(root)||Files.isSymbolicLink(root))throw new IllegalStateException("Preparation storage moved");}
     private String key(String id){return root+":"+id;}
-    private Object lock(String id){return LOCKS.computeIfAbsent(key(id),k->new Object());}
+    private Object lock(String id) { return LOCKS[Math.floorMod(key(id).hashCode(), LOCKS.length)]; }
     private Path file(String id)throws Exception{checkRoot();if(id==null||!id.matches("prep-[a-f0-9]{64}"))throw new IllegalArgumentException("Invalid preparation_id");return root.resolve(id+".json");}
-    @SuppressWarnings("unchecked") private Map<String,Object> read(String id)throws Exception{Path p=file(id);if(!Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)||Files.size(p)>256*1024)throw new IllegalStateException("Preparation journal unavailable");var d=JSON.fromJson(Files.readString(p),LinkedHashMap.class);if(!id.equals(d.get("preparation_id")))throw new IllegalStateException("Preparation identity changed");return d;}
+    private Path historyFile(Path active) throws Exception {
+        Path history = root.resolve("history");
+        if (Files.exists(history, LinkOption.NOFOLLOW_LINKS)
+                && (!Files.isDirectory(history, LinkOption.NOFOLLOW_LINKS) || !history.toRealPath().equals(history))) {
+            throw new IllegalStateException("Invalid preparation history directory");
+        }
+        return history.resolve(active.getFileName());
+    }
+
+    private Path locate(String id) throws Exception {
+        Path active = file(id);
+        Path archived = historyFile(active);
+        if (!Files.exists(archived, LinkOption.NOFOLLOW_LINKS)) return active;
+        if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Conflicting copies of preparation " + id);
+        }
+        return archived;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Object> read(String id) throws Exception {
+        Path path = locate(id);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) > 256 * 1024) {
+            throw new IllegalStateException("Preparation journal unavailable");
+        }
+        var record = JSON.fromJson(Files.readString(path), LinkedHashMap.class);
+        if (!id.equals(record.get("preparation_id"))) throw new IllegalStateException("Preparation identity changed");
+        if (!path.getParent().equals(root) && !"cleaned".equals(record.get("state"))) {
+            throw new IllegalStateException("Archived preparation was not cleaned");
+        }
+        return record;
+    }
+
+    private void archiveCleaned(String id, Map<String,Object> record) throws Exception {
+        if (!"cleaned".equals(record.get("state")) || ACTIVE.contains(key(id))) {
+            throw new IllegalStateException("Cannot archive a live preparation");
+        }
+        if (resources(record) == null || resources(record).stream().anyMatch(resource ->
+                Boolean.TRUE.equals(resource.get("created")) && !"cleaned".equals(resource.get("cleanup_state")))) {
+            throw new IllegalStateException("Cleanup must be verified before archiving");
+        }
+        Path active = file(id);
+        if (!locate(id).equals(active)) return;
+        Path destination = historyFile(active);
+        Files.createDirectories(destination.getParent());
+        // A crash leaves exactly one complete receipt. Both locations participate in idempotency checks.
+        Files.move(active, historyFile(active), StandardCopyOption.ATOMIC_MOVE);
+    }
+
     private void write(Map<String,Object>d)throws Exception{String id=(String)d.get("preparation_id");synchronized(lock(id)){Path dest=file(id);if(Files.isSymbolicLink(dest))throw new IllegalStateException("Linked preparation journal");String data=JSON.toJson(d);if(data.length()>128*1024)throw new IllegalStateException("Preparation journal capacity");Path tmp=Files.createTempFile(root,"prep-",".tmp");try{Files.writeString(tmp,data,StandardCharsets.UTF_8);Files.move(tmp,dest,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);}finally{Files.deleteIfExists(tmp);}var progress=PROGRESS.get();if(progress!=null)progress.accept(Map.of("preparation_id",id,"stage",d.getOrDefault("stage","reserved"),"state",d.get("state"),"engine",d.getOrDefault("engine","pending")));}}
     @SuppressWarnings("unchecked") private static Map<String,Object> object(Object o){return o instanceof Map<?,?>?(Map<String,Object>)o:Map.of();}
     @SuppressWarnings("unchecked") private static List<Map<String,Object>> resources(Map<String,Object>d){return (List<Map<String,Object>>)d.get("resources");}
@@ -67,26 +116,47 @@ public final class RuntimePreparationService {
     private void stage(Map<String,Object>d,String stage)throws Exception{timing(d);d.put("stage",stage);write(d);}
     private void resource(Map<String,Object>d,String kind,String id,boolean created){try{if(resources(d).stream().noneMatch(r->kind.equals(r.get("kind"))&&id.equals(r.get("id")))){resources(d).add(new LinkedHashMap<>(Map.of("kind",kind,"id",id,"created",created,"cleanup_state",created?"pending":"borrowed")));write(d);}}catch(Exception e){throw new IllegalStateException("Cannot journal reserved resource",e);}}
     private static String family(Map<String,Object>a){String engine=Objects.toString(a.get("engine"),"auto");if(engine.equals("vanessa")||"scenario".equals(a.get("intent")))return "borrowed";return engine.equals("native")||Set.of("code","query","data").contains(Objects.toString(a.get("intent"),""))?"native":"testclient";}
-    private void guardOtherPreparations(String id,Map<String,Object>a)throws Exception{
-        try(var paths=Files.list(root)){var files=paths.filter(p->p.getFileName().toString().matches("prep-[a-f0-9]{64}[.]json")).limit(513).toList();if(files.size()>512)throw new IllegalStateException("Preparation journal limit; archive reviewed cleaned receipts");
-            for(Path p:files){String other=p.getFileName().toString().replace(".json","");if(other.equals(id))continue;var d=read(other);if(!Objects.equals(object(d.get("request")).get("project"),a.get("project"))||"cleaned".equals(d.get("state")))continue;
-                boolean unresolved=ACTIVE.contains(key(other))||Set.of("reserved","preparing","outcome_unknown","awaiting_runtime","cleanup_incomplete").contains(d.get("state"));
-                if(unresolved||!resources(d).isEmpty()&&!"borrowed".equals(family(a))&&(!"ready".equals(d.get("state"))||family(a).equals(d.get("engine"))))throw new IllegalStateException("Inspect/cleanup original preparation before a new key: "+other);
-                if(!resources(d).isEmpty()&&"ready".equals(d.get("state"))){
-                    // A saved ready receipt cannot authorize a switch after channel loss.
-                    current(d);var live=backend.ready((String)d.get("engine"),object(d.get("request")),resources(d));
-                    if(!Boolean.TRUE.equals(live.get("ready")))throw new IllegalStateException("Inspect/cleanup original preparation before a new key: "+other);
+    private void guardOtherPreparations(String id, Map<String,Object> request) throws Exception {
+        List<Path> journals;
+        try (var paths = Files.list(root)) {
+            journals = paths.filter(path -> path.getFileName().toString().matches("prep-[a-f0-9]{64}[.]json"))
+                    .toList();
+        }
+        for (Path journal : journals) {
+            String other = journal.getFileName().toString().replace(".json", "");
+            if (other.equals(id)) continue;
+            synchronized (lock(other)) {
+                var record = read(other);
+                if ("cleaned".equals(record.get("state"))) {
+                    archiveCleaned(other, record);
+                    continue;
+                }
+                if (!Objects.equals(object(record.get("request")).get("project"), request.get("project"))) continue;
+                boolean unresolved = ACTIVE.contains(key(other)) || Set.of("reserved", "preparing", "outcome_unknown",
+                        "awaiting_runtime", "cleanup_incomplete").contains(record.get("state"));
+                boolean conflict = !resources(record).isEmpty() && !"borrowed".equals(family(request))
+                        && (!"ready".equals(record.get("state")) || family(request).equals(record.get("engine")));
+                if (unresolved || conflict) {
+                    throw new IllegalStateException("Inspect/cleanup original preparation before a new key: " + other);
+                }
+                if (!resources(record).isEmpty() && "ready".equals(record.get("state"))) {
+                    current(record);
+                    var live = backend.ready((String)record.get("engine"), object(record.get("request")), resources(record));
+                    if (!Boolean.TRUE.equals(live.get("ready"))) {
+                        throw new IllegalStateException("Inspect/cleanup original preparation before a new key: " + other);
+                    }
                 }
             }
         }
     }
+
     public Map<String,Object> prepare(Map<String,Object> arguments)throws Exception{
         return prepare(arguments,CancellationToken.none());
     }
     public Map<String,Object> prepare(Map<String,Object> arguments,CancellationToken cancellation)throws Exception{
         var a=request(arguments);String id="prep-"+TaskSessionService.fingerprint(List.of(a.get("project"),a.get("idempotency_key")));
         synchronized(CLAIMS){synchronized(lock(id)){
-            if(Files.exists(file(id))){var old=read(id);if(!TaskSessionService.fingerprint(a).equals(old.get("request_sha256")))throw new IllegalStateException("Idempotency key arguments changed");return status(id);}
+            if(Files.exists(locate(id),LinkOption.NOFOLLOW_LINKS)){var old=read(id);if(!TaskSessionService.fingerprint(a).equals(old.get("request_sha256")))throw new IllegalStateException("Idempotency key arguments changed");return status(id);}
             guardOtherPreparations(id,a);
             var d=new LinkedHashMap<String,Object>();d.put("preparation_id",id);d.put("request",a);d.put("request_sha256",TaskSessionService.fingerprint(a));d.put("resources",new ArrayList<>());d.put("state","reserved");d.put("created_at_ms",System.currentTimeMillis());d.put("phase_started_ms",System.currentTimeMillis());write(d);
             CountDownLatch gate=new CountDownLatch(1);var armed=new java.util.concurrent.atomic.AtomicBoolean();ACTIVE.add(key(id));
@@ -163,9 +233,16 @@ public final class RuntimePreparationService {
     public Map<String,Object> cleanupPreview(String id)throws Exception{synchronized(lock(id)){if(ACTIVE.contains(key(id)))throw new IllegalStateException("Preparation still running");var d=read(id);var out=new LinkedHashMap<String,Object>();out.put("preparation_id",id);out.put("resources",resources(d));out.put("state",d.get("state"));out.put("plan_sha256",TaskSessionService.fingerprint(out));return out;}}
     public Map<String,Object> cleanup(String id,String expected)throws Exception{synchronized(lock(id)){
         var plan=cleanupPreview(id);if(!Objects.equals(expected,plan.get("plan_sha256")))throw new IllegalStateException("STALE_CLEANUP_PREVIEW");var d=read(id);var rs=resources(d);
+        if ("cleaned".equals(d.get("state"))) {
+            archiveCleaned(id, d);
+            return brief(d);
+        }
         // Client/host before its environment. Borrowed resources are never stopped/deleted.
         var order=new ArrayList<>(rs);Collections.reverse(order);for(var r:order){if(!Boolean.TRUE.equals(r.get("created"))||"cleaned".equals(r.get("cleanup_state")))continue;
             r.put("cleanup_state","claimed");write(d);try{var result=backend.cleanup((String)r.get("kind"),(String)r.get("id"));if(!Boolean.TRUE.equals(result.get("cleaned")))throw new IllegalStateException("Cleanup not verified");r.put("cleanup_state","cleaned");r.remove("cleanup_error_type");write(d);}catch(Exception preserved){r.put("cleanup_state","preserved");r.put("cleanup_error_type",preserved.getClass().getSimpleName());d.put("state","cleanup_incomplete");write(d);return brief(d);}}
-        d.put("state","cleaned");write(d);return brief(d);
+        d.put("state", "cleaned");
+        write(d);
+        archiveCleaned(id, d);
+        return brief(d);
     }}
 }

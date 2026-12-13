@@ -73,6 +73,7 @@ final class TrackerWorkflow {
 
     interface Pipeline {
         Assessment assess(Issue issue, String requestId) throws Exception;
+        default String assessmentScope() { return ""; }
         String findJob(String requestId) throws Exception;
         String submit(JsonObject specification) throws Exception;
         default String latestArchitectContinuation(String job) throws Exception { return job; }
@@ -91,7 +92,10 @@ final class TrackerWorkflow {
     private final Board board;
     private final Pipeline pipeline;
     private final Statuses statuses;
+    private record Preview(Active candidate, String scope) { }
+
     private final Path activeFile;
+    private final Path nextAssessment;
     private final String identity;
     private final String requestPrefix;
 
@@ -108,6 +112,7 @@ final class TrackerWorkflow {
         this.requestPrefix = requestPrefix;
         Files.createDirectories(directory);
         activeFile = directory.resolve("active.json");
+        nextAssessment = directory.resolve("assessment.json");
     }
 
     void tick() throws Exception {
@@ -116,25 +121,59 @@ final class TrackerWorkflow {
             advance(active, board.issue(active.issueId()));
             return;
         }
+        Preview preview = preview();
         for (String id : board.ready()) {
             Issue issue = board.issue(id);
-            if (!statuses.ready().equals(issue.status()) || !board.claim(issue)) {
-                continue;
-            }
-            String revision = issue.revision();
-            String marker = sha256(JSON.toJson(List.of(identity, issue.id(), revision)));
-            Assessment assessment;
-            try {
-                assessment = pipeline.assess(issue, requestPrefix + marker);
-            } catch (InterruptedException stopped) {
-                throw stopped;
-            } catch (Exception unavailable) {
-                assessment = Assessment.ask("Архитектор не смог выдать оценку. Проверьте настройки провайдера "
-                        + "и отправьте карточку на оценку повторно.");
-            }
-            active = new Active(id, revision, marker, assessment.question(), assessment.specification(), null);
+            if (!statuses.ready().equals(issue.status()) || !board.claim(issue)) continue;
+            active = preview != null && id.equals(preview.candidate().issueId())
+                    && sameReadyRevision(preview.candidate(), issue) ? preview.candidate() : assess(issue);
             save(active);
+            Files.deleteIfExists(nextAssessment);
             advance(active, board.issue(id));
+            return;
+        }
+    }
+
+    private Active assess(Issue issue) throws Exception {
+        String revision = issue.revision();
+        String marker = sha256(JSON.toJson(List.of(identity, issue.id(), revision)));
+        Assessment assessment;
+        try {
+            assessment = pipeline.assess(issue, requestPrefix + marker);
+        } catch (InterruptedException stopped) {
+            throw stopped;
+        } catch (Exception unavailable) {
+            assessment = Assessment.ask("Архитектор не смог выдать оценку. Проверьте настройки провайдера "
+                    + "и отправьте карточку на оценку повторно.");
+        }
+        return new Active(issue.id(), revision, marker, assessment.question(), assessment.specification(), null);
+    }
+
+    private Preview preview() throws IOException {
+        if (!Files.exists(nextAssessment)) return null;
+        Preview saved = JSON.fromJson(Files.readString(nextAssessment), Preview.class);
+        Active candidate = saved == null ? null : saved.candidate();
+        if (candidate == null || candidate.job() != null || !sha256(JSON.toJson(
+                List.of(identity, candidate.issueId(), candidate.revision()))).equals(candidate.marker())) {
+            throw new IOException("Invalid prepared tracker assessment");
+        }
+        if (!pipeline.assessmentScope().equals(saved.scope())) {
+            Files.deleteIfExists(nextAssessment);
+            return null;
+        }
+        return saved;
+    }
+
+    /** At most one read-only assessment ahead. Never reserve a card, change status or start a second worker. */
+    private void assessWhileWaiting(Active active) throws Exception {
+        Preview saved = preview();
+        if (saved != null && !active.issueId().equals(saved.candidate().issueId())) return;
+        for (String id : board.ready()) {
+            if (id.equals(active.issueId())) continue;
+            Issue candidate = board.issue(id);
+            if (!statuses.ready().equals(candidate.status()) || candidate.stale()) continue;
+            var value = new Preview(assess(candidate), pipeline.assessmentScope());
+            saveState(nextAssessment, JSON.toJson(value));
             return;
         }
     }
@@ -194,6 +233,7 @@ final class TrackerWorkflow {
             board.note(issue, questionMarker, worker.question()
                     + "\n\nЗадание EDT " + currentJob + " ждёт решения архитектора.");
             board.move(issue, statuses.review());
+            assessWhileWaiting(active);
             return;
         }
         if (!"COMPLETED".equals(state) || Set.of("rejected", "changes_required").contains(worker.acceptance())) {
@@ -207,6 +247,7 @@ final class TrackerWorkflow {
         if (publication == null) {
             board.note(issue, marker(active, "review"),
                     "Задание EDT " + currentJob + " передано на проверку. Здесь появится подтверждённая поставка.");
+            assessWhileWaiting(active);
             return;
         }
         Issue beforePublication = board.issue(active.issueId());
@@ -250,10 +291,14 @@ final class TrackerWorkflow {
     }
 
     private void save(Active active) throws IOException {
-        Path target = Files.createTempFile(activeFile.getParent(), "jira-", ".tmp");
+        saveState(activeFile, JSON.toJson(active));
+    }
+
+    private static void saveState(Path destination, String data) throws IOException {
+        Path target = Files.createTempFile(destination.getParent(), "jira-", ".tmp");
         try {
-            Files.writeString(target, JSON.toJson(active));
-            Files.move(target, activeFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.writeString(target, data);
+            Files.move(target, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(target);
         }

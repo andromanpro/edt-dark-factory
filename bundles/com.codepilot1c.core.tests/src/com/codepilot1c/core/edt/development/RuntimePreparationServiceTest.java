@@ -40,6 +40,45 @@ public class RuntimePreparationServiceTest {
  Map<String,Object> args(){return new LinkedHashMap<>(Map.of("project","P","base_uuid",UUID,"idempotency_key","one","intent","ui"));}
  Map<String,Object> await(String id)throws Exception{for(int i=0;i<300;i++){var s=service.status(id);if(Boolean.TRUE.equals(s.get("terminal")))return s;Thread.sleep(10);}throw new AssertionError("Preparation did not finish");}
  Map<String,Object> prepare(Map<String,Object>a)throws Exception{return await((String)service.prepare(a).get("preparation_id"));}
+ @Test public void reviewedHistoryDoesNotConsumeTheActiveJournalLimit() throws Exception {
+  int count = Math.max(513, Integer.getInteger("codepilot.test.cleanedReceipts", 513));
+  for (int i = 0; i < count; i++) {
+   String id = "prep-" + String.format("%064x", i);
+   Map<String,Object> receipt = Map.of("preparation_id",id,"state","cleaned",
+     "request",Map.of("project","old"),"resources",List.of());
+   Files.writeString(root.resolve(id+".json"), new com.google.gson.Gson().toJson(receipt));
+  }
+  var first = prepare(args());
+  assertEquals("ready", first.get("state"));
+  String id = (String)first.get("preparation_id");
+  var plan = service.cleanupPreview(id);
+  assertEquals("cleaned",service.cleanup(id,(String)plan.get("plan_sha256")).get("state"));
+  assertFalse(Files.exists(root.resolve(id+".json")));
+  try (var archived = Files.list(root.resolve("history"))) {
+   assertEquals(count + 1L, archived.count());
+  }
+  var restarted = new RuntimePreparationService(root, backend);
+  assertEquals("cleaned",restarted.prepare(args()).get("state"));
+  assertEquals(1,backend.starts);
+  var different = args();
+  different.put("intent", "query");
+  assertThrows(IllegalStateException.class, () -> restarted.prepare(different));
+  var second = args();
+  second.put("idempotency_key", "new");
+  assertEquals("ready",prepare(second).get("state"));
+  assertEquals(2,backend.starts);
+ }
+
+ @Test public void unknownReceiptStillBlocksAndIsNeverArchived() throws Exception {
+  String id = "prep-" + "7".repeat(64);
+  Path path = root.resolve(id+".json");
+  Files.writeString(path, new com.google.gson.Gson().toJson(Map.of("preparation_id",id,
+   "state","outcome_unknown","request",Map.of("project","P"),"resources",List.of())));
+  assertThrows(IllegalStateException.class, () -> service.prepare(args()));
+  assertTrue(Files.exists(path));
+  assertEquals(0,backend.starts);
+ }
+
  @Test public void oneCallPreparesPythonAndOwnClient()throws Exception{var r=prepare(args());assertEquals("ready",r.get("state"));assertEquals(true,r.get("ready"));assertEquals(1,backend.envs);assertEquals(1,backend.starts);assertEquals(false,r.get("configuration_updated"));assertEquals(2,((List<?>)r.get("resources")).size());}
  @Test public void repeatSameKeyDoesNotReinstallOrLaunch()throws Exception{var first=prepare(args());var second=new RuntimePreparationService(root,backend).prepare(args());assertEquals(first.get("preparation_id"),second.get("preparation_id"));assertEquals(true,second.get("ready"));assertEquals(1,backend.starts);assertEquals(1,backend.envs);}
  @Test public void changedArgumentsCannotReuseKey()throws Exception{prepare(args());var a=args();a.put("intent","query");try{service.prepare(a);fail();}catch(IllegalStateException expected){}assertEquals(1,backend.starts);}

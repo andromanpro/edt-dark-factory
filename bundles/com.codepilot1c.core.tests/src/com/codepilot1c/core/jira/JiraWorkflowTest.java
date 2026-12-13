@@ -23,6 +23,51 @@ public class JiraWorkflowTest {
     @Rule public final TemporaryFolder temporary = new TemporaryFolder();
 
     @Test
+    public void preparesOneNextRevisionWithoutParallelWritesAndChecksItAtPromotion() throws Exception {
+        for (String wait : List.of("WAITING_ARCHITECT", "COMPLETED")) {
+            for (boolean change : List.of(true, false)) {
+                var state = temporary.newFolder().toPath();
+                var statuses = new LinkedHashMap<>(Map.of("A", "11", "B", "11"));
+                var texts = new LinkedHashMap<>(Map.of("A", "first", "B", "second"));
+                var claims = new ArrayList<String>();
+                var board = new TrackerWorkflow.Board() {
+                    public List<String> ready() {
+                        return List.of("A", "B").stream().filter(i -> "11".equals(statuses.get(i))).toList();
+                    }
+                    public TrackerWorkflow.Issue issue(String id) {
+                        return new TrackerWorkflow.Issue(id,id,statuses.get(id),id,texts.get(id),List.of());
+                    }
+                    public boolean claim(TrackerWorkflow.Issue issue) {
+                        claims.add(issue.id());
+                        return true;
+                    }
+                    public void move(TrackerWorkflow.Issue issue,String target) { statuses.put(issue.id(),target); }
+                    public void note(TrackerWorkflow.Issue issue,String marker,String message) { }
+                    public void publish(TrackerWorkflow.Issue issue,String marker,TrackerWorkflow.Publication value) {
+                        fail("Cannot publish an unavailable result");
+                    }
+                };
+                var pipeline = new Pipeline();
+                pipeline.state = new TrackerWorkflow.WorkerStatus(wait, "accepted", "check");
+                var flow = new TrackerWorkflow(board, pipeline, STATUSES, state, "fixture");
+                for (int tick = 0; tick < 4; tick++) flow.tick();
+                assertEquals(2, pipeline.assessments);
+                assertEquals(1, pipeline.submissions);
+                assertEquals(List.of("A"), claims);
+                assertEquals("11", statuses.get("B"));
+                if (change) texts.put("B", "revised");
+                statuses.put("A", "15");
+                flow = new TrackerWorkflow(board, pipeline, STATUSES, state, "fixture");
+                flow.tick();
+                flow.tick();
+                assertEquals(change ? 3 : 2, pipeline.assessments);
+                assertEquals(2, pipeline.submissions);
+                assertEquals(List.of("A","B"), claims);
+            }
+        }
+    }
+
+    @Test
     public void questionAndReplyLeadToOneWorkerAndVerifiedDelivery() throws Exception {
         Board board = new Board();
         Pipeline pipeline = new Pipeline();
