@@ -15,6 +15,12 @@ import java.util.Map;
 public record StartProfilingRequest(String applicationId) {
 
     public static StartProfilingRequest fromParameters(Map<String, Object> parameters) {
+        if (parameters != null && (parameters.containsKey("enabled") || parameters.containsKey("projectName")
+                || parameters.containsKey("project_name"))) {
+            throw new ProfilingException("INVALID_ARGUMENT",
+                    "start_profiling toggles an EDT debug target by applicationId. "
+                            + "A requested boolean state or project name cannot identify that target.", false);
+        }
         Object value = parameters == null ? null : parameters.get("applicationId"); //$NON-NLS-1$
         if (value == null && parameters != null) {
             value = parameters.get("application_id"); //$NON-NLS-1$

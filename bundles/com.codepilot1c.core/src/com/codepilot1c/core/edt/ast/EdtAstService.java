@@ -1,7 +1,5 @@
 package com.codepilot1c.core.edt.ast;
 
-import java.util.List;
-
 /**
  * Default implementation for internal EDT AST services.
  */
@@ -57,20 +55,22 @@ public class EdtAstService implements IEdtAstService {
         return taskMarkerService.getTasks(req);
     }
 
+    /** @deprecated Project + requested boolean cannot safely identify or toggle an EDT debug target. */
+    @Deprecated
     @Override
     public StartProfilingResult startProfiling(StartProfilingRequest req) {
-        // TODO: Implement EDT debug API integration for profiling
         req.validate();
-        boolean enabled = req.getEnabled() != null && req.getEnabled();
-        String status = enabled ? "Profiling enabled" : "Profiling disabled";
-        return new StartProfilingResult(req.getProjectName(), enabled, status);
+        throw new EdtAstException(EdtAstErrorCode.EDT_SERVICE_UNAVAILABLE,
+                "Use the registered start_profiling operation with applicationId. "
+                        + "The legacy project switch cannot confirm the profiling state.", false);
     }
 
+    /** @deprecated The legacy AST interface has no source of measured data. */
+    @Deprecated
     @Override
     public GetProfilingResultsResult getProfilingResults(GetProfilingResultsRequest req) {
-        // TODO: Implement EDT debug API integration for retrieving profiling data
         req.validate();
-        // Return empty results for now - will be implemented when EDT API is available
-        return new GetProfilingResultsResult(req.getProjectName(), List.of());
+        throw new EdtAstException(EdtAstErrorCode.EDT_SERVICE_UNAVAILABLE,
+                "Use the registered get_profiling_results operation with projectName and resultId.", false);
     }
 }

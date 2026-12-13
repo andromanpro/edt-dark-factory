@@ -4,6 +4,7 @@ package com.codepilot1c.core.edt.profiling;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.time.LocalDateTime;
@@ -25,6 +26,28 @@ public class EdtProfilingAttributionTest {
     private static final UUID TWO = UUID.fromString("a865427d-be17-472d-9d37-b1963228fe70");
     private static final String BASE_ONE = "Srvr=\"FixtureHost\";Ref=\"one\";";
     private static final String BASE_TWO = "Srvr=\"FixtureHost\";Ref=\"two\";";
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void obsoleteAstEndpointsNeverClaimAnUnobservedProfilingSuccess() {
+        var old = new com.codepilot1c.core.edt.ast.EdtAstService(new com.codepilot1c.core.edt.ast.EdtServiceGateway());
+        for (boolean enabled : new boolean[]{true, false}) {
+            var request = new com.codepilot1c.core.edt.ast.StartProfilingRequest("Fixture", enabled);
+            var error = assertThrows(com.codepilot1c.core.edt.ast.EdtAstException.class, () -> old.startProfiling(request));
+            assertTrue(error.getMessage().contains("applicationId"));
+        }
+        var result = new com.codepilot1c.core.edt.ast.GetProfilingResultsRequest("Fixture", 10);
+        var error = assertThrows(com.codepilot1c.core.edt.ast.EdtAstException.class, () -> old.getProfilingResults(result));
+        assertTrue(error.getMessage().contains("get_profiling_results"));
+    }
+
+    @Test
+    public void anOldEnableOrDisableRequestMustNeverToggleAnArbitraryTarget() {
+        for (String name : List.of("projectName", "enabled", "project_name")) {
+            assertThrows(ProfilingException.class, () -> StartProfilingRequest.fromParameters(Map.of(name, "old")));
+        }
+        assertEquals("target-1", StartProfilingRequest.fromParameters(Map.of("applicationId","target-1")).applicationId());
+    }
 
     @Test
     public void combinesRunAndBaseFiltersAndKeepsOnlyLinesOfTheRequestedProject() throws Exception {

@@ -24,8 +24,10 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 /**
- * Toggle performance measurement (замер производительности) on the active debug target.
+ * @deprecated Retained for callers compiled against the exported workspace package.
+ * Use the registered implementation in com.codepilot1c.core.tools.profiling.
  */
+@Deprecated
 @ToolMeta(
         name = "start_profiling",
         category = "workspace",

@@ -24,8 +24,10 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 
 /**
- * Get profiling results: per-module, per-line call counts, timing and coverage.
+ * @deprecated Retained for callers compiled against the exported workspace package.
+ * Use the registered implementation in com.codepilot1c.core.tools.profiling.
  */
+@Deprecated
 @ToolMeta(
         name = "get_profiling_results",
         category = "workspace",
