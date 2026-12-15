@@ -1303,3 +1303,8 @@ bundles/com.codepilot1c.ui/src/com/codepilot1c/ui/views/ChatStreamCompletion.jav
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/validation/CommonModuleFlags.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/tools/workspace/WorkspaceProjectFamilyTool.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/workspace/WorkspaceProjectFamilyService.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerContextSelection.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerCorrections.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerLimitCheckpoint.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/WorkerBslValidation.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/platformdoc/PlatformNameHints.java
