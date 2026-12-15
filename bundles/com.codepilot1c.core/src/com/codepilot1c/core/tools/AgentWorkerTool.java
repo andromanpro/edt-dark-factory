@@ -102,6 +102,7 @@ public final class AgentWorkerTool extends AbstractTool {
         return """
                 {"type":"object","additionalProperties":false,"properties":{
                   "schema_version":{"type":"integer","enum":[1,2],"description":"Version 2 carries versioned source evidence and optional native parent-project reads. Version 1 is a legacy unverified-context contract."},
+                  "context_selection":{"type":"string","enum":["manual","auto"],"default":"manual","description":"Version 2 only. Select bounded task-relevant excerpts from approved read-only context sources and pinned skills."},
                   "architecture":{"type":"string"},"configuration":{"type":"string"},
                   "bsp":{"type":"string"},"rules":{"type":"string"},"acceptance_criteria":{"type":"string"},
                   "read_files":{"type":"array","maxItems":500,"items":{"type":"string"}},

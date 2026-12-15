@@ -33,6 +33,54 @@ import com.google.gson.JsonObject;
 public class WorkerContextEvidenceTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test public void automaticContextIncludesOnlyPinnedRelevantExcerptsAndTheirReceipts() throws Exception {
+        var fixture = new Fixture();
+        fixture.spec.addProperty("task", "Check the PublicApi method");
+        Files.writeString(fixture.base.root.resolve("src/Hidden.bsl"), "PublicApi: hidden sentinel");
+        var manual = new PreparedWorkerTask(fixture.spec);
+        assertNull(manual.selectionEvidence());
+        assertFalse(manual.request("manual", fixture.spec).messages().toString().contains("Function PublicApi"));
+        fixture.spec.getAsJsonObject("assignment").addProperty("context_selection", "auto");
+        var auto = new PreparedWorkerTask(fixture.spec);
+        var message = auto.request("auto", fixture.spec).messages().toString();
+        assertTrue(message.contains("Function PublicApi() Export"));
+        assertFalse(message.contains("hidden sentinel"));
+        assertTrue(auto.selectionEvidence().asList().stream().anyMatch(value ->
+                value.getAsJsonObject().get("source_id").getAsString().equals("bsp-api")));
+        assertFalse(auto.selectionEvidence().toString().contains("Function PublicApi"));
+        Files.writeString(fixture.parentModule,"Function PublicApi() Export\nChanged();");
+        assertThrows(IllegalArgumentException.class, () -> new PreparedWorkerTask(fixture.spec));
+    }
+
+    @Test public void irrelevantEvidenceIsNotDumpedIntoTheModel() throws Exception {
+        var fixture = new Fixture();
+        fixture.spec.getAsJsonObject("assignment").addProperty("context_selection","auto");
+        fixture.spec.addProperty("task","Пересчитать скидку");
+        var task = new PreparedWorkerTask(fixture.spec);
+        assertTrue(task.selectionEvidence().isEmpty());
+        assertTrue(task.request("none",fixture.spec).messages().toString().contains("No matching excerpt"));
+        var legacy = fixture.base.spec("legacy-auto");
+        legacy.getAsJsonObject("assignment").addProperty("context_selection","auto");
+        assertThrows(IllegalArgumentException.class, () -> new PreparedWorkerTask(legacy));
+    }
+
+    @Test public void findingsAreBoundedAndPreferDifferentKindsOfEvidence() {
+        var selector = new WorkerContextSelection("Проверить округление скидки");
+        for (int i=0; i<10; i++) {
+            var source = new WorkerContextEvidence.Source("example"+i,null,"example.bsl",null,"1","hash"+i);
+            selector.source(source,("ОкруглениеСкидки();\n"+"описание\n".repeat(90)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        var scenario = new WorkerContextEvidence.Source("scenario",null,"test.feature",null,"1","scenario");
+        selector.source(scenario,"Когда меняю скидку".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var sensitive = new WorkerContextEvidence.Source("sensitive",null,"test.md",null,"1","sensitive");
+        selector.source(sensitive,"Округление скидки\nПароль = example".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var selected = selector.select();
+        assertEquals(6,selected.size());
+        assertTrue(selected.toString().contains("Когда меняю скидку"));
+        assertFalse(selected.toString().contains("Пароль"));
+        assertEquals(selected,selector.select());
+    }
+
     @Test public void justifiedBspNonApplicabilityAndLegacyAssignmentsRemainSupported() throws Exception {
         Fixture fixture = new Fixture();
         JsonObject assignment = fixture.spec.getAsJsonObject("assignment");

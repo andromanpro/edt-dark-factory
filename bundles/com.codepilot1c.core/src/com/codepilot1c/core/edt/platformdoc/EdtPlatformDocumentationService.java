@@ -104,8 +104,11 @@ public class EdtPlatformDocumentationService {
                         Property.class, Property::getName, Property::getNameRu)
                 : List.of();
         if (methods.isEmpty() && properties.isEmpty()) {
-            throw new PlatformDocumentationException(PlatformDocumentationErrorCode.GLOBAL_SYMBOL_NOT_FOUND,
-                    "Global symbol not found: " + name + " (EDT platform " + version + ")", true); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+            var hints = new PlatformNameHints(name);
+            if (includeMethods) globalHints(version, McorePackage.Literals.METHOD, hints);
+            if (includeProperties) globalHints(version, McorePackage.Literals.PROPERTY, hints);
+            throw PlatformDocumentationException.missingGlobal(
+                    "Global symbol not found: " + name + " (EDT platform " + version + ")", hints.names()); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
         }
         String language = request.normalizedLanguage();
         boolean useRussian = RU_LANGUAGE.equals(language);
@@ -115,7 +118,16 @@ public class EdtPlatformDocumentationService {
                 language, request.memberFilter(), request.limit(), request.offset(),
                 methods.size(), properties.size(), methodPage.hasMore, propertyPage.hasMore, List.of(),
                 mapMethods(methodPage.items, language, useRussian), mapProperties(propertyPage.items, language, useRussian),
-                name, version.toString(), "edt_platform_index"); //$NON-NLS-1$
+                name, version.toString(), "edt_platform_index", List.of()); //$NON-NLS-1$
+    }
+
+    private static void globalHints(Version version, EClass kind, PlatformNameHints hints) {
+        IEObjectProvider provider = IEObjectProvider.Registry.INSTANCE.get(kind, version);
+        if (provider == null) return;
+        for (IEObjectDescription description : provider.getEObjectDescriptions(
+                entry -> hints.relevant(entry.getName().getLastSegment()))) {
+            hints.consider(description.getName().getLastSegment());
+        }
     }
 
     private <T extends EObject> List<T> exactGlobalMembers(Version version, ResourceSet resourceSet, String name,
@@ -196,7 +208,8 @@ public class EdtPlatformDocumentationService {
                     List.of(),
                     null,
                     null,
-                    null);
+                    null,
+                    List.of());
         }
 
         if (resolvedType == null) {
@@ -207,8 +220,8 @@ public class EdtPlatformDocumentationService {
         }
 
         ContextDef context = resolvedType.getContextDef();
-        List<Method> allMethods = context != null ? new ArrayList<>(context.allMethods()) : List.of();
-        List<Property> allProperties = context != null ? new ArrayList<>(context.allProperties()) : List.of();
+        List<Method> allMethods = context != null ? new ArrayList<>(context.allMethods()) : new ArrayList<>();
+        List<Property> allProperties = context != null ? new ArrayList<>(context.allProperties()) : new ArrayList<>();
 
         allMethods.sort(Comparator.comparing(m -> safeString(m.getName()), String.CASE_INSENSITIVE_ORDER));
         allProperties.sort(Comparator.comparing(p -> safeString(p.getName()), String.CASE_INSENSITIVE_ORDER));
@@ -236,6 +249,21 @@ public class EdtPlatformDocumentationService {
         int totalMethods = request.memberFilter() == PlatformMemberFilter.PROPERTIES ? 0 : filteredMethods.size();
         int totalProperties = request.memberFilter() == PlatformMemberFilter.METHODS ? 0 : filteredProperties.size();
 
+        var hints = new PlatformNameHints(effectiveContains);
+        if (totalMethods == 0 && totalProperties == 0 && !effectiveContains.isBlank()) {
+            if (request.memberFilter() != PlatformMemberFilter.PROPERTIES) {
+                for (Method method : allMethods) {
+                    hints.consider(method.getName());
+                    hints.consider(method.getNameRu());
+                }
+            }
+            if (request.memberFilter() != PlatformMemberFilter.METHODS) {
+                for (Property property : allProperties) {
+                    hints.consider(property.getName());
+                    hints.consider(property.getNameRu());
+                }
+            }
+        }
         return new PlatformDocumentationResult(
                 request.projectName(),
                 request.typeName(),
@@ -255,7 +283,8 @@ public class EdtPlatformDocumentationService {
                 properties,
                 null,
                 null,
-                null);
+                null,
+                hints.names());
     }
 
     private TypeLookup resolveTypeLookup(List<Type> types, String query, String contains, boolean useRussian) {

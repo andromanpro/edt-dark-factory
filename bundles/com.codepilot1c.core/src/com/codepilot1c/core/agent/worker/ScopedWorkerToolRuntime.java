@@ -485,6 +485,8 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
     public JsonObject verification() {
         JsonObject snapshot = verification.snapshot();
         corrections.append(snapshot);
+        JsonArray selections = task.selectionEvidence();
+        if (selections != null) snapshot.add("selected_context", selections);
         if (delivery != null) snapshot.add("delivery_checkpoint", delivery.checkpoint());
         if (knowledgeTool != null) snapshot.add("knowledge_reads", knowledgeTool.readReceipts());
         if (uiTool != null) {

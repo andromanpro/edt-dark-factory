@@ -122,9 +122,13 @@ final class WorkerContextEvidence {
     List<Source> sources() { return sources; }
 
     boolean matchesCurrent() throws IOException {
+        return matchesCurrent(null);
+    }
+
+    boolean matchesCurrent(WorkerContextSelection selector) throws IOException {
         JsonObject current;
         try {
-            current = snapshot(false);
+            current = snapshot(false, selector);
         } catch (IllegalArgumentException changed) {
             return false;
         }
@@ -136,6 +140,10 @@ final class WorkerContextEvidence {
     }
 
     JsonObject snapshot(boolean requireExisting) throws IOException {
+        return snapshot(requireExisting, null);
+    }
+
+    private JsonObject snapshot(boolean requireExisting, WorkerContextSelection selector) throws IOException {
         JsonObject result = new JsonObject();
         if (revision == null) return result;
         result.addProperty("context_revision", revision);
@@ -157,6 +165,7 @@ final class WorkerContextEvidence {
                 }
                 try { digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)); }
                 catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
+                if (selector != null && digest.equals(source.sha256())) selector.source(source, content);
             }
             value.addProperty("sha256", digest);
             values.add(source.id(), value);

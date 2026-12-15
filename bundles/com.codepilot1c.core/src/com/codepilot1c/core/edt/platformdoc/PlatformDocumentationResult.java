@@ -25,8 +25,20 @@ public record PlatformDocumentationResult(
         List<PropertyDoc> properties,
         String globalName,
         String platformVersion,
-        String source
+        String source,
+        List<String> suggestions
 ) {
+    /** Preserve callers compiled against the original exact-lookup result. */
+    public PlatformDocumentationResult(String project, String queryTypeName, String resolvedTypeName,
+            String resolvedTypeNameRu, String resolvedTypeFqn, String language, PlatformMemberFilter memberFilter,
+            int limit, int offset, int totalMethods, int totalProperties, boolean hasMoreMethods,
+            boolean hasMoreProperties, List<TypeCandidate> candidates, List<MethodDoc> methods,
+            List<PropertyDoc> properties, String globalName, String platformVersion, String source) {
+        this(project, queryTypeName, resolvedTypeName, resolvedTypeNameRu, resolvedTypeFqn, language,
+                memberFilter, limit, offset, totalMethods, totalProperties, hasMoreMethods, hasMoreProperties,
+                candidates, methods, properties, globalName, platformVersion, source, List.of());
+    }
+
     public record TypeCandidate(
             String name,
             String nameRu,

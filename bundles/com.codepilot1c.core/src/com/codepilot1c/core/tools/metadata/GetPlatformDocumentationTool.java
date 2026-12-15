@@ -51,7 +51,7 @@ public class GetPlatformDocumentationTool extends AbstractTool {
 
     @Override
     public String getDescription() {
-        return "Встроенная справка EDT. Для глобальной функции или свойства передай точное имя в global_name, например ЗаписатьJSON. Для типа и его членов используй type_name и contains. Результат содержит сигнатуры и контексты исполнения. Метаданные проекта читай через edt_metadata_details."; //$NON-NLS-1$
+        return "Встроенная справка EDT. Для глобальной функции или свойства передай точное имя в global_name, например ЗаписатьJSON. Для типа и его членов используй type_name и contains. Результат содержит сигнатуры и контексты исполнения. Поле suggestions при промахе содержит подсказки для нового точного запроса. Метаданные проекта читай через edt_metadata_details."; //$NON-NLS-1$
     }
 
     @Override
@@ -88,6 +88,10 @@ public class GetPlatformDocumentationTool extends AbstractTool {
         JsonObject obj = new JsonObject();
         obj.addProperty("error", e.getCode().name()); //$NON-NLS-1$
         obj.addProperty("message", e.getMessage()); //$NON-NLS-1$
+        if (!e.getSuggestions().isEmpty()) {
+            obj.add("suggestions", GSON.toJsonTree(e.getSuggestions()));
+            obj.addProperty("next_action", "Проверьте подходящее имя отдельным точным запросом global_name.");
+        }
         obj.addProperty("recoverable", e.isRecoverable()); //$NON-NLS-1$
         return GSON.toJson(obj);
     }
