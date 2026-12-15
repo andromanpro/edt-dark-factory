@@ -302,6 +302,10 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
         private final class TrackedTools implements ToolRuntime {
             @Override public List<ToolDefinition> tools() { return session.tools().tools(); }
 
+            @Override public java.util.Optional<String> completionFeedback() {
+                return session.tools().completionFeedback();
+            }
+
             @Override public CompletionStage<ToolExecutionResult> execute(
                     String name, JsonObject arguments, CancellationToken token) {
                 CompletableFuture<Void> settled = new CompletableFuture<>();
@@ -367,6 +371,10 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
                 if (session != null) verification = session.verification().get().deepCopy();
             } catch (RuntimeException | LinkageError unavailable) {
                 error = "VERIFICATION_SNAPSHOT_FAILED";
+            }
+            if (error == null && question.get() == null && value != null
+                    && value.status() == AgentResult.Status.COMPLETED && WorkerCorrections.unresolved(verification)) {
+                error = "UNRESOLVED_WRITE_DIAGNOSTICS";
             }
             String status;
             if (value != null && value.status() == AgentResult.Status.TIMED_OUT) status = "TIMED_OUT";

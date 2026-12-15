@@ -31,6 +31,30 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 public class CodePilotWorkerModelTest {
+    @Test public void actualProviderPayloadContainsTheSavedRevisionAndFailedLine() throws Exception {
+        var provider = new FakeProvider();
+        var model = new CodePilotWorkerModel(provider, "chosen-model", "owned-session");
+        var check = com.codepilot1c.core.edt.development.WorkerBslValidationTest.observation(
+                "completed", "Функция 'Округлить' не определена", "");
+        var feedback = new WorkerCorrections().record(
+                com.codepilot1c.core.tools.ToolResult.success("saved"), check, true);
+        var call = new ToolCall("edit1", "edit_file", "{\"path\":\"src/Module.bsl\"}");
+        var result = model.complete(new AgentModel.Request(List.of(
+                new AgentMessage.Text(AgentMessage.Role.USER, "correct rounding"),
+                AgentMessage.Assistant.tools(List.of(call)),
+                new AgentMessage.Tool(call.id(), call.name(), feedback)), List.of()), new CancellationSource());
+        var message = provider.requests.get(0).getMessages().get(2);
+        assertEquals("edit1", message.getToolCallId());
+        var payload = JsonParser.parseString(message.getContent()).getAsJsonObject();
+        assertEquals("WORKER_SOURCE_DIAGNOSTICS", payload.get("code").getAsString());
+        assertEquals(check.get("sha256"), payload.getAsJsonObject("data").getAsJsonObject("validation").get("sha256"));
+        assertTrue(message.getContent().contains("Округлить"));
+        assertEquals(26, payload.getAsJsonObject("data").getAsJsonObject("validation")
+                .getAsJsonArray("diagnostics").get(0).getAsJsonObject().get("line").getAsInt());
+        provider.responses.get(0).complete(new LlmResponse("received", "chosen-model", "actual-model", null, "stop", null));
+        result.toCompletableFuture().get(2, TimeUnit.SECONDS);
+    }
+
     @Test public void preservesConfinedMessagesReasoningToolResultsAndExactSchemas() throws Exception {
         FakeProvider provider = new FakeProvider();
         var model = new CodePilotWorkerModel(provider, "chosen-model", "owned-session");

@@ -44,15 +44,63 @@ public class BslPostWriteDiagnosticsTest {
     }
 
     @Test
-    public void freshDirtyAndUnrelatedSnapshotsDoNotStartABuild() {
+    public void currentErrorsAreVisibleAfterAnOrdinaryWrite() {
         var write = writeReceipt(MODULE);
-        for (var snapshot : List.of(snapshot(PATH, "not_older_than_file", false, 1),
-                snapshot(PATH, "stale", true, 8), snapshot("/Other/" + MODULE, "stale", false, 8),
-                ToolResult.failure("diagnostics unavailable"))) {
+        var probe = new Probe(snapshot(PATH, "not_older_than_file", false, 1));
+        var result = probe.run(write);
+        assertEquals(List.of("get_diagnostics"), probe.calls);
+        assertTrue(result.isSuccess());
+        assertSame(write.getSourceChange(), result.getSourceChange());
+        assertTrue(result.getContentForLlm().contains("Module saved"));
+        assertTrue(result.getContentForLlm().contains("26: Функция 'Округлить' не определена"));
+        assertEquals("observed", status(result));
+        assertEquals("inspect_errors", diagnostics(result).get("next_action").getAsString());
+        assertEquals("saved", result.getStructuredString("write_status"));
+    }
+
+    @Test
+    public void emptyObservationIsNotAnAcceptanceReceipt() {
+        var result = new Probe(snapshot(PATH, "no_markers", false, 0)).run(writeReceipt(MODULE));
+        assertEquals("observed", status(result));
+        assertEquals("verify", diagnostics(result).get("next_action").getAsString());
+        assertTrue(result.getContentForLlm().contains("не подтверждено"));
+    }
+
+    @Test
+    public void dirtyForeignAndUnavailableResultsCannotMasqueradeAsCleanOrLeakMarkers() {
+        var write = writeReceipt(MODULE);
+        for (var snapshot : List.of(snapshot(PATH, "stale", true, 8), snapshot("/Other/" + MODULE, "stale", false, 8),
+                ToolResult.failure("diagnostics unavailable"), ToolResult.success("no evidence"))) {
             var probe = new Probe(snapshot);
-            assertSame(write, probe.run(write));
+            var result = probe.run(write);
+            assertTrue(result.isSuccess());
+            assertEquals("unavailable", status(result));
+            assertFalse(diagnostics(result).has("snapshot"));
+            assertFalse(result.getContentForLlm().contains("errors: 8"));
             assertEquals(List.of("get_diagnostics"), probe.calls);
         }
+    }
+
+    @Test
+    public void busyProjectAndUnknownTimestampsRequireAnotherCheck() {
+        var building = snapshot(PATH, "not_older_than_file", false, 1);
+        building.getStructuredObject("file_status").addProperty("project_state", "building");
+        for (var probe : List.of(new Probe(building), new Probe(snapshot(PATH, "unknown", false, 2)))) {
+            var result = probe.run(writeReceipt(MODULE));
+            assertEquals("recheck", diagnostics(result).get("next_action").getAsString());
+            assertFalse(result.getContentForLlm().contains("Округлить"));
+            assertEquals(List.of("get_diagnostics"), probe.calls);
+        }
+    }
+
+    @Test
+    public void failedCollectorPreservesTheSaveAndReportsTheUnavailableCheck() {
+        var write = writeReceipt(MODULE);
+        var result = BslPostWriteDiagnostics.afterWrite(write,
+                (name, args) -> CompletableFuture.failedFuture(new IllegalStateException("private note"))).join();
+        assertSame(write.getSourceChange(), result.getSourceChange());
+        assertEquals("unavailable", status(result));
+        assertFalse(result.getContentForLlm().contains("private note"));
     }
 
     @Test
@@ -105,6 +153,7 @@ public class BslPostWriteDiagnosticsTest {
 
     private static ToolResult snapshot(String path, String freshness, boolean dirty, int errors) {
         var state = new JsonObject();
+        state.addProperty("project_state", "ready");
         state.addProperty("file_state", "synchronized");
         state.addProperty("marker_sources_read", true);
         state.addProperty("marker_freshness", freshness);
@@ -113,7 +162,8 @@ public class BslPostWriteDiagnosticsTest {
         data.addProperty("editor_dirty", dirty);
         data.addProperty("errors", errors);
         data.add("file_status", state);
-        return ToolResult.success("errors: " + errors, data);
+        return ToolResult.success("errors: " + errors + (errors > 0
+                ? "\n26: Функция 'Округлить' не определена" : ""), data);
     }
 
     private static ToolResult ready(boolean ready) {

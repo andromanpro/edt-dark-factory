@@ -294,6 +294,9 @@ public final class ExternalWorkerBackend implements WorkerBackend {
                     error = "STEP_LIMIT";
                 }
             }
+            if (error == null && question.get() == null && WorkerCorrections.unresolved(verification)) {
+                error = "UNRESOLVED_WRITE_DIAGNOSTICS";
+            }
             String status = "COMPLETED";
             if (timedOut) status = "TIMED_OUT";
             else if (cancelRequested.get()) status = "CANCELLED";

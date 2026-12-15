@@ -167,7 +167,7 @@ public final class EdtChangeSetService {
                 save(storage, id, state);
                 return Map.of("change_set_id", id, "checked_write_status", receipt.get("phase"),
                         "write_accepted", "accepted".equals(receipt.get("phase")), "runtime_verified", false,
-                        "checked_write", observedWrite(receipt, hash(read(file))));
+                        "checked_write", writeFeedback(relative, replacement, receipt, hash(read(file))));
             }
         } finally {
             synchronized (LOCK) {
@@ -189,9 +189,9 @@ public final class EdtChangeSetService {
     }
 
     record BslError(int line, String type, String source, String message) { }
-    private record CheckedErrors(String status, long stamp, List<BslError> errors) { }
+    record CheckedErrors(String status, long stamp, List<BslError> errors) { }
 
-    private static CheckedErrors checkedErrors(IProject project, IFile file, String relative, String hash, int waitMs)
+    static CheckedErrors checkedErrors(IProject project, IFile file, String relative, String hash, int waitMs)
             throws Exception {
         var validation = SavedBslValidation.run(project.getName(), relative, hash, waitMs);
         if (!"completed".equals(validation.status())) return new CheckedErrors(validation.status(), 0, List.of());
@@ -259,6 +259,33 @@ public final class EdtChangeSetService {
     }
 
     private static final class DiagnosticDeltaTooLarge extends RuntimeException { }
+
+    // Include only the caller's rejected text in the immediate response. Never persist it in the change-set journal.
+    static Map<String,Object> writeFeedback(String path, byte[] replacement, Map<String,Object> receipt, String current) {
+        var result = observedWrite(receipt, current);
+        result.put("file_path", path);
+        if (!"rolled_back".equals(receipt.get("phase"))) return result;
+        result.put("next_action", "previous".equals(result.get("observed_revision")) ? "correct_candidate" : "reread");
+        String text = new String(replacement, StandardCharsets.UTF_8);
+        if (text.length() <= 8000) {
+            result.put("rejected_content", text);
+        } else {
+            var lines = text.split("\\r?\\n", -1);
+            var excerpts = new LinkedHashMap<Integer,String>();
+            if (receipt.get("new_errors") instanceof List<?> errors) {
+                for (Object value : errors) {
+                    if (!(value instanceof BslError error)) continue;
+                    int line = error.line();
+                    if (line < 1 || line > lines.length) continue;
+                    excerpts.put(line, lines[line - 1].substring(0, Math.min(800, lines[line - 1].length())));
+                    if (excerpts.size() == 10) break;
+                }
+            }
+            result.put("rejected_lines", excerpts);
+            result.put("excerpt", true);
+        }
+        return result;
+    }
 
     private static Map<String,Object> observedWrite(Map<?,?> receipt, String current) {
         var result = new LinkedHashMap<String,Object>();

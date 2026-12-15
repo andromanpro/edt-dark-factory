@@ -447,6 +447,9 @@ public final class WorkerService implements AutoCloseable {
             }
             JsonObject specification = job.spec();
             JsonObject result = job.document.getAsJsonObject("result");
+            if (result != null && WorkerCorrections.unresolved(result.getAsJsonObject("verification"))) {
+                throw new IllegalStateException("Resolve the outstanding BSL diagnostics before acceptance");
+            }
             if (!"complete".equals(required(job.document, "input_snapshot_status"))
                     || !inputs(specification, false).equals(job.document.get("inputs_after"))
                     || job.document.has("new_outputs_after")
@@ -778,6 +781,10 @@ public final class WorkerService implements AutoCloseable {
             if ("COMPLETED".equals(status)) {
                 if (change == null && readOnlyInputsChanged(job, inputsAfter)) {
                     change = "readonly_inputs_changed_during_execution";
+                }
+                if (change == null && !WorkerCorrections.matchesRevisions(
+                        result.getAsJsonObject("verification"), inputsAfter, newOutputs)) {
+                    change = "validated_bsl_changed_during_execution";
                 }
                 if (change == null && !discoveredContextIsCurrent(job.spec(), result)) {
                     change = "discovered_context_changed_during_execution";

@@ -304,6 +304,21 @@ public final class AgentRuntime implements AutoCloseable {
             publishAssistantMessage(assistant);
             if (result.isDone() || cancellation.isCancelled()) return;
             if (assistant.toolCalls().isEmpty()) {
+                Optional<String> feedback;
+                try {
+                    feedback = tools.completionFeedback();
+                } catch (RuntimeException unavailable) {
+                    finish(AgentResult.Status.FAILED, null,
+                            new AgentError(AgentError.Code.TOOL_EXECUTION, "Cannot verify completion"));
+                    return;
+                }
+                if (feedback.isPresent()) {
+                    synchronized (this) {
+                        transcript.add(new AgentMessage.Text(AgentMessage.Role.USER, feedback.get()));
+                    }
+                    nextStep();
+                    return;
+                }
                 finish(AgentResult.Status.COMPLETED, assistant.text().orElse(""), null); //$NON-NLS-1$
                 return;
             }

@@ -46,6 +46,7 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
     private final Map<String, ITool> tools = new LinkedHashMap<>();
     private final List<ToolDefinition> definitions;
     private final WorkerTestEvidence verification;
+    private final WorkerCorrections corrections = new WorkerCorrections();
     private final WorkerDeliveryCoordinator delivery;
     private final com.codepilot1c.core.edt.development.SourceReceipt.Control captureControl;
     private com.codepilot1c.core.tools.SkillTool knowledgeTool;
@@ -309,6 +310,8 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
 
     @Override public List<ToolDefinition> tools() { return definitions; }
 
+    @Override public Optional<String> completionFeedback() { return corrections.reminder(); }
+
     @Override public CompletionStage<ToolExecutionResult> execute(
             String name, JsonObject arguments, CancellationToken cancellation) {
         var activeControl = captureControl.withToken(cancellation);
@@ -344,6 +347,12 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
             }
             if ("edt_ui_run".equals(name)) uiTool.expectedDelivery(verification.expectedDelivery(),project.getName());
             safe = scope(name, new Gson().fromJson(arguments, new TypeToken<Map<String, Object>>() { }.getType()));
+            boolean editing = FILE_WRITE_TOOLS.contains(name) || WorkerSemanticAccess.isMutation(name, safe);
+            if (editing || DELIVERY_TOOLS.contains(name)
+                    || Set.of("run_yaxunit_tests", "edt_external_build", "edt_ui_run").contains(name)) {
+                ToolExecutionResult blocked = corrections.block(editing && !DELIVERY_TOOLS.contains(name));
+                if (blocked != null) return CompletableFuture.completedFuture(blocked);
+            }
             IProject target = target(name, safe);
             callContext = target == project ? context : new ToolExecutionContext(context.parentProfileId(),
                     AgentCapability.READ_ONLY, context.delegationDepth(), task.parent().toString(), context.sessionId());
@@ -442,6 +451,19 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
                 return new ToolExecutionResult(true, ToolExecutionResult.RETURN_CONTROL,
                         "UI outcome or owned cleanup needs architect verification", result.getStructuredData());
             }
+            if (FILE_WRITE_TOOLS.contains(name) && result != null && result.isSuccess()
+                    && result.getStructuredObject("worker_validation") != null) {
+                return corrections.record(result, result.getStructuredObject("worker_validation"), true);
+            }
+            if ("get_diagnostics".equals(name) && !"project".equals(safe.get("scope"))) {
+                String relative = safe.get("path").toString().substring(project.getName().length() + 1);
+                String hash = corrections.pendingHash(relative);
+                if (hash != null && !activeControl.isCancelled()) {
+                    JsonObject check = com.codepilot1c.core.edt.development.WorkerBslValidation.inspect(
+                            project.getName(), relative, hash);
+                    return corrections.record(result, check, false);
+                }
+            }
             return outcome(result);
         });
         if (lease == null) return settled;
@@ -457,6 +479,7 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
 
     public JsonObject verification() {
         JsonObject snapshot = verification.snapshot();
+        corrections.append(snapshot);
         if (knowledgeTool != null) snapshot.add("knowledge_reads", knowledgeTool.readReceipts());
         if (uiTool != null) {
             JsonObject ui = uiTool.snapshot();

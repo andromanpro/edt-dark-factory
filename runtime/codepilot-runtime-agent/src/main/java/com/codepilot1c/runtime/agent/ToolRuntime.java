@@ -13,6 +13,11 @@ import com.google.gson.JsonObject;
 public interface ToolRuntime {
     List<ToolDefinition> tools();
 
+    /** Optional host feedback when a model tries to stop with an unresolved check. */
+    default java.util.Optional<String> completionFeedback() {
+        return java.util.Optional.empty();
+    }
+
     CompletionStage<ToolExecutionResult> execute(
             String name, JsonObject arguments, CancellationToken cancellation);
 }

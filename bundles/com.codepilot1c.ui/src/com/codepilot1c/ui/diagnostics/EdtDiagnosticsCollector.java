@@ -66,6 +66,7 @@ import com.codepilot1c.core.internal.VibeCorePlugin;
 import com.codepilot1c.core.mcp.host.EdtWorkspaceProjectStates;
 import com.codepilot1c.core.mcp.host.ProjectReadiness;
 import com.codepilot1c.ui.diagnostics.EdtDiagnostic.Severity;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 /**
@@ -156,6 +157,17 @@ public class EdtDiagnosticsCollector {
             json.addProperty("infos", infoCount); //$NON-NLS-1$
             json.addProperty("returned", diagnostics.size()); //$NON-NLS-1$
             json.addProperty("truncated", diagnostics.size() < total); //$NON-NLS-1$
+            JsonArray rows = new JsonArray();
+            for (EdtDiagnostic diagnostic : diagnostics) {
+                JsonObject row = new JsonObject();
+                row.addProperty("line", diagnostic.lineNumber());
+                row.addProperty("severity", diagnostic.severity().name());
+                row.addProperty("message", diagnostic.message());
+                row.addProperty("check_id", diagnostic.checkId());
+                row.addProperty("source", diagnostic.source());
+                rows.add(row);
+            }
+            json.add("diagnostics", rows);
             json.add("file_status", fileStatus.toJson()); //$NON-NLS-1$
             return json;
         }

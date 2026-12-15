@@ -1,13 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package com.codepilot1c.core.session;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Objects;
 
 import org.eclipse.core.resources.IFile;
 
 /** Local review evidence derived from the arguments of a completed write. */
 public record AgentSourceChange(String project, String projectLocation, String path,
-        String before, String after, boolean excerpt) {
+        String before, String after, boolean excerpt, String beforeSha256, String afterSha256) {
+    public AgentSourceChange(String project, String projectLocation, String path,
+            String before, String after, boolean excerpt) {
+        this(project, projectLocation, path, before, after, excerpt,
+                excerpt ? null : digest(before), excerpt ? null : digest(after));
+    }
+
+    private static String digest(String text) {
+        if (text == null) return null;
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     private static final int TEXT_LIMIT = 8_000;
     private static final int CONTEXT = 500;
 
@@ -39,7 +59,8 @@ public record AgentSourceChange(String project, String projectLocation, String p
             }
             start = Math.max(0, common - CONTEXT);
         }
-        return new AgentSourceChange(project, projectLocation, path, clip(before, start), clip(after, start), true);
+        return new AgentSourceChange(project, projectLocation, path, clip(before, start), clip(after, start), true,
+                digest(before), digest(after));
     }
 
     private static int length(String value) {

@@ -6,19 +6,32 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 import com.codepilot1c.core.diagnostics.BslSilentTypeLinter;
+import com.codepilot1c.core.edt.development.WorkerBslValidation;
 import com.codepilot1c.core.tools.ToolExecutionContext;
 import com.codepilot1c.core.tools.ToolRegistry;
 import com.codepilot1c.core.tools.ToolResult;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-/** Revalidates the edited BSL file when EDT still reports markers for an older revision. */
+/** Returns the saved file observation and rechecks stale markers once. A write is not a validation receipt. */
 final class BslPostWriteDiagnostics {
 
     private BslPostWriteDiagnostics() {
     }
 
     static CompletableFuture<ToolResult> afterWrite(ToolResult write, ToolExecutionContext context) {
+        var change = write.getSourceChange();
+        if (context != null && context.initialFileCreation() != null && change != null
+                && change.path().startsWith("src/") && BslSilentTypeLinter.isBslPath(change.path())) {
+            // The confined worker needs a validation barrier even when there are no markers yet.
+            return CompletableFuture.supplyAsync(() -> {
+                JsonObject check = WorkerBslValidation.inspect(change.project(), change.path(), change.afterSha256());
+                check.addProperty("previous_sha256", change.beforeSha256());
+                JsonObject data = write.getStructuredData() == null ? new JsonObject() : write.getStructuredData().deepCopy();
+                data.add("worker_validation", check);
+                return ToolResult.success(write.getContent(), write.getType(), data).withSourceChange(change);
+            });
+        }
         return afterWrite(write, (name, args) -> {
             var tool = ToolRegistry.getInstance().getTool(name);
             return tool == null ? completed(ToolResult.failure("Инструмент EDT недоступен: " + name))
@@ -42,7 +55,7 @@ final class BslPostWriteDiagnostics {
                 .handle((snapshot, failure) -> failure == null ? snapshot : null)
                 .thenCompose(snapshot -> {
                     if (!isStaleSavedFile(snapshot, path)) {
-                        return completed(write);
+                        return completed(observed(write, path, snapshot, false));
                     }
                     return rebuildAndRead(write, execute, project, path, query);
                 });
@@ -64,7 +77,7 @@ final class BslPostWriteDiagnostics {
                                             "EDT не подтвердила готовность модели после сборки проекта."));
                                 }
                                 return execute.apply("get_diagnostics", query)
-                                        .thenApply(snapshot -> rechecked(write, path, snapshot));
+                                        .thenApply(snapshot -> observed(write, path, snapshot, true));
                             });
                 }).exceptionally(failure -> withDiagnostics(write, path, "recheck_failed", null,
                         "Не удалось получить свежую диагностику EDT после правки."));
@@ -102,19 +115,30 @@ final class BslPostWriteDiagnostics {
                 ? state : null;
     }
 
-    private static ToolResult rechecked(ToolResult write, String path, ToolResult snapshot) {
+    private static ToolResult observed(ToolResult write, String path, ToolResult snapshot, boolean rebuilt) {
         JsonObject state = savedFileState(snapshot, path);
         if (state == null) {
-            return withDiagnostics(write, path, "recheck_failed", null,
-                    "После сборки не удалось прочитать маркеры сохранённого модуля.");
+            return withDiagnostics(write, path, rebuilt ? "recheck_failed" : "unavailable", null,
+                    "Модуль записан. Не удалось подтвердить состояние файла и прочитать его диагностику в EDT.");
         }
-        if (hasValue(state, "marker_freshness", "no_markers")
-                || hasValue(state, "marker_freshness", "not_older_than_file")) {
-            return withDiagnostics(write, path, "rechecked", snapshot,
-                    "Устаревшие маркеры перепроверены после инкрементальной сборки проекта.");
+        if (!hasValue(state, "project_state", "ready")) {
+            return withDiagnostics(write, path, "model_not_ready", null,
+                    "Готовность проекта не подтверждена. Дождитесь готовности и повторите диагностику файла.");
         }
-        return withDiagnostics(write, path, "freshness_unconfirmed", snapshot,
-                "Повторная диагностика получена. Свежесть маркеров после сборки не подтверждена.");
+        boolean noMarkers = hasValue(state, "marker_freshness", "no_markers");
+        if (!noMarkers && !hasValue(state, "marker_freshness", "not_older_than_file")) {
+            return withDiagnostics(write, path, "freshness_unconfirmed", null,
+                    "Свежесть маркеров EDT не подтверждена. Повторите проверку, прежде чем менять код.");
+        }
+        var errors = snapshot.getStructuredData().get("errors");
+        if (errors == null || !errors.isJsonPrimitive() || !errors.getAsJsonPrimitive().isNumber()
+                || !errors.getAsString().matches("0|[1-9][0-9]{0,8}") || noMarkers && errors.getAsInt() != 0) {
+            return withDiagnostics(write, path, "unavailable", null, "Не удалось проверить число ошибок EDT.");
+        }
+        return withDiagnostics(write, path, rebuilt ? "rechecked" : "observed", snapshot,
+                errors.getAsInt() > 0
+                        ? "EDT сообщает об ошибках. Проверьте указанные строки и контекст проекта перед исправлением."
+                        : "На момент чтения ошибок нет. Завершение проверки не подтверждено.");
     }
 
     private static ToolResult withDiagnostics(ToolResult write, String path, String status,
@@ -123,6 +147,8 @@ final class BslPostWriteDiagnostics {
         diagnostics.addProperty("status", status);
         diagnostics.addProperty("path", path);
         diagnostics.addProperty("message", message);
+        diagnostics.addProperty("next_action", snapshot == null ? "recheck"
+                : snapshot.getStructuredData().get("errors").getAsInt() > 0 ? "inspect_errors" : "verify");
         String text = write.getContent() + "\n\n" + message;
         if (snapshot != null) {
             diagnostics.add("snapshot", snapshot.getStructuredData().deepCopy());

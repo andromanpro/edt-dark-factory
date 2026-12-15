@@ -72,6 +72,11 @@ public class DiagnosticsSummaryTest {
                 1, 1, 1, state);
         var details = limited.fileDetails();
         assertEquals(3, details.get("total").getAsInt());
+        assertEquals(1, details.getAsJsonArray("diagnostics").size());
+        var first = details.getAsJsonArray("diagnostics").get(0).getAsJsonObject();
+        assertEquals("Exact message", first.get("message").getAsString());
+        assertEquals(7, first.get("line").getAsInt());
+        assertEquals("ERROR", first.get("severity").getAsString());
         assertEquals(1, details.get("returned").getAsInt());
         assertTrue(details.get("truncated").getAsBoolean());
         assertEquals("stale", details.getAsJsonObject("file_status").get("marker_freshness").getAsString());
