@@ -71,6 +71,18 @@ public final class WorkerBslValidation {
             String state;
             try {
                 state = context.inspect();
+            } catch (EdtProjectContextService.ContextException unavailable) {
+                value.addProperty("context_status", "unavailable");
+                value.addProperty("context_error", unavailable.code);
+                String reason = switch (unavailable.code) {
+                    case "CONTEXT_PLUGIN_UNAVAILABLE" -> "В этой EDT недоступен плагин EDT Extension Tweaks.";
+                    case "CONTEXT_PLUGIN_API_MISMATCH" -> "Версия EDT Extension Tweaks не поддерживает чтение связей.";
+                    case "PROJECT_NOT_READY" -> "Проект ещё не готов к чтению связей.";
+                    default -> "Не удалось проверить связи проекта в EDT.";
+                };
+                return outcome(value, "environment", "ask_architect", reason
+                        + " Связь с YAxUnit не подтверждена. Попросите архитектора проверить окружение."
+                        + " Оставьте код теста без изменений.");
             } catch (Exception | LinkageError unavailable) {
                 if (unavailable instanceof InterruptedException) Thread.currentThread().interrupt();
                 state = "unknown";

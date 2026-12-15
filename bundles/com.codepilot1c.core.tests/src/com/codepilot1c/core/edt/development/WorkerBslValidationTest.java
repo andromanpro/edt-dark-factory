@@ -82,6 +82,18 @@ public class WorkerBslValidationTest {
         assertEquals("ask_architect", result.get("next_action").getAsString());
     }
 
+    @Test public void anUnavailableContextPluginGivesAnActionableReasonWithoutRevealingNativeDetails() {
+        var errors = List.of(new BslError(9, "bsl.check", "edt", "Переменная 'ЮТест' не определена [Сервер]"));
+        var result = WorkerBslValidation.describe(PATH, "a".repeat(64), new CheckedErrors("completed", 2, errors),
+                () -> { throw new com.codepilot1c.core.workspace.EdtProjectContextService.ContextException(
+                        "CONTEXT_PLUGIN_UNAVAILABLE", "private native exception"); });
+        assertEquals("environment", result.get("kind").getAsString());
+        assertEquals("CONTEXT_PLUGIN_UNAVAILABLE", result.get("context_error").getAsString());
+        assertEquals("ask_architect", result.get("next_action").getAsString());
+        assertTrue(result.get("message").getAsString().contains("EDT Extension Tweaks"));
+        assertFalse(result.toString().contains("private native exception"));
+    }
+
     @Test public void anUnknownTestEngineIsAnUnconfirmedDependencyUntilLinksAreVerified() {
         for (String status : List.of("no_effective_context", "linked", "unknown")) {
             var result = observation("completed", "Переменная 'ЮТест' не определена", status);
