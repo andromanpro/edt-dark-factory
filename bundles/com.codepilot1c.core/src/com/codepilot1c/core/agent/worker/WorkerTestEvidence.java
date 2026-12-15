@@ -29,6 +29,7 @@ final class WorkerTestEvidence {
     private JsonObject expected;
     private final JsonObject policy;
     private JsonObject deliveryReceipt;
+    private boolean reusedDelivery;
     private JsonObject deliveryAttempt;
     private JsonObject nativeFailure;
     private boolean requiresStateVerification;
@@ -46,6 +47,24 @@ final class WorkerTestEvidence {
         this.project = project;
         this.projectPath = task.project();
         this.initiallyAbsentWritable = task.initiallyAbsentWritableFiles();
+        var saved = task.resumedEvidence();
+        if (saved.has("delivery_receipt")) {
+            if (policy == null || !policy.equals(saved.get("delivery_policy")) || !saved.has("expected_delivery")) {
+                throw new IllegalArgumentException("The saved delivery differs from the assignment");
+            }
+            this.expected = saved.getAsJsonObject("expected_delivery").deepCopy();
+            this.deliveryReceipt = saved.getAsJsonObject("delivery_receipt").deepCopy();
+            this.reusedDelivery = true;
+        }
+        if (saved.has("receipts")) for (var item : saved.getAsJsonArray("receipts")) {
+            JsonObject receipt = item.getAsJsonObject();
+            sequence = Math.max(sequence, receipt.get("sequence").getAsLong());
+            for (var test : receipt.getAsJsonArray("tests")) latest.put(test.getAsString(), receipt);
+        }
+    }
+
+    synchronized boolean reusedDelivery() {
+        return reusedDelivery && deliveryReceipt != null && expected != null;
     }
 
     synchronized void before(String tool, Map<String, Object> arguments) {
@@ -94,6 +113,7 @@ final class WorkerTestEvidence {
 
     synchronized void delivered(WorkerDeliveryCoordinator.Completed completed) {
         latest.clear();
+        reusedDelivery = false;
         expected = completed.expectedDelivery().deepCopy();
         deliveryReceipt = completed.receipt().deepCopy();
     }

@@ -149,6 +149,7 @@ public final class ExternalWorkerBackend implements WorkerBackend {
                 JsonObject persisted = specification.deepCopy();
                 persisted.remove("architect_clarification");
                 persisted.remove("architect_question");
+                persisted.remove(WorkerLimitCheckpoint.HOST_STATE);
                 String specHash = WorkerService.specificationSha256(persisted);
                 Path journal = ExternalWorkerProfiles.privateDirectory(state.resolve("attempts").resolve(id));
                 attempt = registry.openAttempt(id, specification.has("attempt") ? specification.get("attempt").getAsInt() : 1,

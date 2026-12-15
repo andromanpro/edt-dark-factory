@@ -37,6 +37,7 @@ final class WorkerUiRunTool extends AbstractTool {
     private final Supplier<IProject> target;
     private final ServiceFactory services;
     private final Map<String,JsonObject> receipts = new LinkedHashMap<>();
+    private final Set<String> resumedCases = new java.util.HashSet<>();
     private JsonObject unresolved;
     private JsonObject expectedDelivery;
     private String sourceProject;
@@ -52,6 +53,19 @@ final class WorkerUiRunTool extends AbstractTool {
         this.target=target;
         this.services=services;
         this.expectedDelivery=task.expectedDelivery();
+        var saved = task.resumedEvidence();
+        if (saved.has("ui_execution")) {
+            var prior = saved.getAsJsonObject("ui_execution");
+            if (!task.uiExecution().equals(prior.get("policy")) || prior.has("unresolved")) {
+                throw new IllegalArgumentException("Unsafe UI continuation");
+            }
+            if (saved.has("expected_delivery")) expectedDelivery = saved.getAsJsonObject("expected_delivery").deepCopy();
+            for (var item : prior.getAsJsonArray("receipts")) {
+                var receipt = item.getAsJsonObject();
+                receipts.put(receipt.get("case_name").getAsString(), receipt.deepCopy());
+                resumedCases.add(receipt.get("case_name").getAsString());
+            }
+        }
     }
 
     static JsonObject policy(JsonObject assignment,Set<String> tools,boolean hasParent) {
@@ -168,6 +182,12 @@ final class WorkerUiRunTool extends AbstractTool {
         final Map<String,Object> request;
         try { request=request(parameters.getRaw()); }
         catch(Exception rejected) { return CompletableFuture.completedFuture(ToolResult.failure("Worker UI arguments exceed the assignment")); }
+        synchronized (this) {
+            if (resumedCases.contains(parameters.requireString("case_name"))) {
+                return CompletableFuture.completedFuture(ToolResult.failure(
+                        "This case was already verified before the pause. No UI action was replayed."));
+            }
+        }
         return CompletableFuture.supplyAsync(()->run(parameters.requireString("case_name"),request,cancellation))
                 .thenCompose(result->result);
     }
@@ -260,7 +280,7 @@ final class WorkerUiRunTool extends AbstractTool {
         return ToolResult.failure("Worker UI failed; inspect the original UI receipt before dependent work",evidence);
     }
 
-    synchronized void invalidate() { receipts.clear();sourceRevision++; }
+    synchronized void invalidate() { receipts.clear();resumedCases.clear();sourceRevision++; }
     synchronized void expectedDelivery(JsonObject expected,String project) {
         if(!java.util.Objects.equals(expectedDelivery,expected))invalidate();
         expectedDelivery=expected==null?null:expected.deepCopy();

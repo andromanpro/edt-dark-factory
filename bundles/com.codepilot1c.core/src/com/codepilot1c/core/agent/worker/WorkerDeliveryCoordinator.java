@@ -32,6 +32,7 @@ final class WorkerDeliveryCoordinator {
 
     private final JsonObject policy;
     private final String project;
+    private final JsonObject resumed;
     private final boolean configuration;
     private final Observation nativeState;
     private final Observation protectedSources;
@@ -62,6 +63,7 @@ final class WorkerDeliveryCoordinator {
     private WorkerDeliveryCoordinator(PreparedWorkerTask task, String project,
             Observation nativeState, Observation protectedSources, SourceReceipt.Control control) {
         this.policy = task.deliveryPolicy();
+        this.resumed = task.resumedEvidence();
         this.configuration = "native_configuration".equals(PreparedWorkerTask.text(policy, "mode"));
         this.project = project;
         this.nativeState = nativeState;
@@ -70,6 +72,10 @@ final class WorkerDeliveryCoordinator {
     }
 
     synchronized void initialize() throws IOException {
+        if (resumed.has("delivery_checkpoint")) {
+            restore();
+            return;
+        }
         Map<String, Object> initialState = observe(configuration, control.withPurpose("worker-initialize"));
         SourceIdentity initial = SourceIdentity.read(policy, "initial_source_sha256", "initial_source_identity");
         require(initial.equals(sourceHash(initialState)), "Approved initial source revision changed");
@@ -79,7 +85,39 @@ final class WorkerDeliveryCoordinator {
             require(generationCheckpoint.equals(initialState.get("generation_id")),
                     "Approved initial database generation changed");
         }
+        generationCheckpoint = (String) initialState.get("generation_id");
         initialObservation = new Gson().toJsonTree(initialState).getAsJsonObject();
+        control.check();
+    }
+
+    synchronized JsonObject checkpoint() {
+        var checkpoint = new JsonObject();
+        checkpoint.add("initial_observation", initialObservation.deepCopy());
+        protectedIdentity.write(checkpoint, "protected_source_sha256", "protected_source_identity");
+        checkpoint.addProperty("generation", generationCheckpoint);
+        checkpoint.add("lineage", generationLineage.deepCopy());
+        return checkpoint;
+    }
+
+    private void restore() throws IOException {
+        var checkpoint = resumed.getAsJsonObject("delivery_checkpoint");
+        boolean delivered = resumed.has("delivery_receipt");
+        var current = observe(delivered, control.withPurpose("worker-resume-delivery"));
+        initialObservation = checkpoint.getAsJsonObject("initial_observation").deepCopy();
+        var original = SourceIdentity.receipt(new Gson().fromJson(initialObservation.get("source_receipt"), Map.class));
+        require(SourceIdentity.read(policy, "initial_source_sha256", "initial_source_identity").equals(original),
+                "Resumed source does not match the authorized baseline");
+        protectedIdentity = SourceIdentity.read(checkpoint, "protected_source_sha256", "protected_source_identity");
+        require(protectedIdentity.equals(protectedHash(current)), "Unassigned source changed while paused");
+        generationCheckpoint = PreparedWorkerTask.text(checkpoint, "generation");
+        require(generationCheckpoint.equals(current.get("generation_id")), "The target database changed while paused");
+        generationLineage.addAll(checkpoint.getAsJsonArray("lineage"));
+        if (delivered) {
+            var pin = resumed.getAsJsonObject("expected_delivery");
+            require(pin.equals(resumed.getAsJsonObject("delivery_receipt").get("expected_delivery"))
+                    && SourceIdentity.read(pin, "source_sha256", "source_identity").equals(sourceHash(current)),
+                    "Saved delivery was superseded while the job was paused");
+        }
         control.check();
     }
 
@@ -152,8 +190,8 @@ final class WorkerDeliveryCoordinator {
             prepared.sourceIdentity().write(transition, "source_sha256", "source_identity");
             generationLineage.add(transition);
             receipt.add("generation_lineage", generationLineage.deepCopy());
-            generationCheckpoint = (String) current.get("generation_id");
         }
+        generationCheckpoint = (String) current.get("generation_id");
         return new Completed(expected, receipt);
     }
 

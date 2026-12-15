@@ -25,6 +25,48 @@ import com.google.gson.JsonObject;
 public class WorkerDeliveryCoordinatorTest {
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
 
+    @Test public void resumeAfterDeliveryKeepsThePinWithoutRepeatingTheUpdate() throws Exception {
+        for (boolean configuration : List.of(false, true)) {
+            var fixture = new Fixture(configuration, true);
+            var first = fixture.runtime();
+            String publish = configuration ? "edt_diagnostics" : "edt_update_extension";
+            assertFalse(first.execute("edit_file", object("path", "src/Module.bsl"), CancellationToken.none())
+                    .toCompletableFuture().get().error());
+            var state = new JsonObject();
+            state.add("verification", first.verification());
+            fixture.spec.add(WorkerLimitCheckpoint.HOST_STATE, state);
+            var beforeDelivery = fixture.runtime();
+            assertFalse(beforeDelivery.execute(publish, new JsonObject(), CancellationToken.none()).toCompletableFuture().get().error());
+            state.add("verification", beforeDelivery.verification());
+            var resumed = fixture.runtime();
+            int reached = fixture.base.dispatches.get();
+            assertEquals("WORKER_ALREADY_DELIVERED",
+                    resumed.execute(publish, new JsonObject(), CancellationToken.none()).toCompletableFuture().get().code());
+            assertEquals(reached, fixture.base.dispatches.get());
+            JsonObject tests = object("project_name", "LogicalProject");
+            tests.add("tests", array("Suite.Happy"));
+            assertFalse(resumed.execute("run_yaxunit_tests", tests, CancellationToken.none()).toCompletableFuture().get().error());
+            state.add("verification", resumed.verification());
+            var restored = fixture.runtime();
+            assertTrue(restored.verification().get("complete").getAsBoolean());
+            var after = new JsonObject();
+            after.add("verification", restored.verification());
+            WorkerTestEvidence.verify(fixture.spec, after);
+            fixture.generation = "replaced-while-paused";
+            assertThrows(IOException.class, fixture::runtime);
+        }
+    }
+
+    @Test public void protectedChangesWhilePausedAreNeverAdoptedAsANewBaseline() throws Exception {
+        var fixture = new Fixture(true);
+        var first = fixture.runtime();
+        var state = new JsonObject();
+        state.add("verification", first.verification());
+        fixture.spec.add(WorkerLimitCheckpoint.HOST_STATE, state);
+        Files.writeString(fixture.base.root.resolve("src/Foreign.bsl"), "not assigned");
+        assertThrows(IOException.class, fixture::runtime);
+    }
+
     @Test public void versionedAssignmentsDeliverTestAndAuditBothNativeModes() throws Exception {
         for (boolean configuration : List.of(false, true)) {
             Fixture fixture = new Fixture(configuration, true);

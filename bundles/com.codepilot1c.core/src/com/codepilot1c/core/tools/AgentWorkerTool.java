@@ -39,8 +39,9 @@ public final class AgentWorkerTool extends AbstractTool {
                 {
                   "type":"object",
                   "properties":{
-                    "action":{"type":"string","enum":["submit","status","result","release_notes","cancel","list","audit","answer","checkpoint"]},
+                    "action":{"type":"string","enum":["submit","status","result","release_notes","cancel","list","audit","answer","checkpoint","resume"]},
                     "job_id":{"type":"string"},
+                    "pause_id":{"type":"string","description":"Resume only this saved limit_pause with one more run at the original bounds. Repeating the same pause_id is idempotent."},
                     "specification":{
                       "type":"object",
                       "additionalProperties":false,
@@ -56,6 +57,7 @@ public final class AgentWorkerTool extends AbstractTool {
                         "allowed_tools":{"type":"array","maxItems":30,"uniqueItems":true,"items":{"type":"string","enum":%s}},
                         "input_files":{"type":"array","items":{"type":"string"}},
                         "max_steps":{"type":"integer","minimum":1,"maximum":100},
+                        "auto_continuations":{"type":"integer","minimum":0,"maximum":3,"default":0,"description":"Explicit number of extra bounded runs permitted after a safely settled step limit. No extra runs by default."},
                         "timeout_ms":{"type":"integer","minimum":100,"maximum":3600000},
                         "experiment_arm":{"type":"string"},
                         "attempt":{"type":"integer","minimum":1},
@@ -192,7 +194,7 @@ public final class AgentWorkerTool extends AbstractTool {
             }
             String action = parameters.requireString("action");
             JsonObject raw = new Gson().toJsonTree(parameters.getRaw()).getAsJsonObject();
-            if (java.util.Set.of("submit", "cancel", "audit", "answer", "checkpoint").contains(action)
+            if (java.util.Set.of("submit", "cancel", "audit", "answer", "checkpoint", "resume").contains(action)
                     && context.delegationCeiling() == AgentCapability.READ_ONLY) {
                 return CompletableFuture.completedFuture(ToolResult.failure("worker_submission_requires_mutating_parent"));
             }
@@ -212,6 +214,12 @@ public final class AgentWorkerTool extends AbstractTool {
                 }
                 case "status", "result" -> output = service.status(parameters.requireString("job_id"), "result".equals(action));
                 case "release_notes" -> output = service.draftReleaseNotes(parameters.requireString("job_id"));
+                case "resume" -> {
+                    if (!raw.keySet().equals(java.util.Set.of("action", "job_id", "pause_id"))) {
+                        throw new IllegalArgumentException("Only a job_id and pause_id can be resumed");
+                    }
+                    output = service.resume(parameters.requireString("job_id"), parameters.requireString("pause_id"));
+                }
                 case "cancel" -> output = service.cancel(parameters.requireString("job_id"));
                 case "audit" -> output = service.recordAudit(parameters.requireString("job_id"), raw.getAsJsonObject("audit"),
                         com.codepilot1c.core.edt.development.SourceReceipt.Control.forToken(cancellation == null

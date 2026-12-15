@@ -96,10 +96,11 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
             this.parentProjectName = parent.getName();
         }
         this.verification = new WorkerTestEvidence(task, project.getName());
+        corrections.restore(task.resumedEvidence());
         this.context = new ToolExecutionContext(profile,
                 "explore".equals(profile) ? AgentCapability.READ_ONLY : AgentCapability.MUTATING,
                 0, task.project().toString(), jobId,
-                new com.codepilot1c.core.tools.file.InitialFileCreationTracker(task.initiallyAbsentWritableFiles()));
+                new com.codepilot1c.core.tools.file.InitialFileCreationTracker(task.filesRequiringCreation()));
         for (String name : task.tools().stream().sorted().toList()) {
             if (!WorkerToolCatalog.supports(name)) throw new IllegalArgumentException("Unsupported worker tool");
             ITool tool;
@@ -353,6 +354,10 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
                 ToolExecutionResult blocked = corrections.block(editing && !DELIVERY_TOOLS.contains(name));
                 if (blocked != null) return CompletableFuture.completedFuture(blocked);
             }
+            if (DELIVERY_TOOLS.contains(name) && verification.reusedDelivery()) {
+                return CompletableFuture.completedFuture(ToolExecutionResult.failure("WORKER_ALREADY_DELIVERED",
+                        "The verified delivery is still current. Continue with the remaining tests. No update was performed."));
+            }
             IProject target = target(name, safe);
             callContext = target == project ? context : new ToolExecutionContext(context.parentProfileId(),
                     AgentCapability.READ_ONLY, context.delegationDepth(), task.parent().toString(), context.sessionId());
@@ -480,6 +485,7 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
     public JsonObject verification() {
         JsonObject snapshot = verification.snapshot();
         corrections.append(snapshot);
+        if (delivery != null) snapshot.add("delivery_checkpoint", delivery.checkpoint());
         if (knowledgeTool != null) snapshot.add("knowledge_reads", knowledgeTool.readReceipts());
         if (uiTool != null) {
             JsonObject ui = uiTool.snapshot();

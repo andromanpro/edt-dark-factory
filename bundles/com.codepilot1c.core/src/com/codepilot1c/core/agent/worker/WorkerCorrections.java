@@ -18,6 +18,24 @@ final class WorkerCorrections {
     private final ArrayDeque<JsonObject> events = new ArrayDeque<>();
     private boolean reminded;
 
+    synchronized void restore(JsonObject saved) {
+        if (saved.has("write_history")) {
+            saved.getAsJsonArray("write_history").forEach(row -> events.add(row.getAsJsonObject().deepCopy()));
+        }
+        if (saved.has("checked_bsl_revisions")) {
+            saved.getAsJsonObject("checked_bsl_revisions").entrySet().forEach(entry -> {
+                var check = new JsonObject();
+                check.addProperty("kind", "validated");
+                check.add("sha256", entry.getValue());
+                latest.put(entry.getKey(), check);
+            });
+        }
+        if (saved.has("unresolved_writes")) for (var row : saved.getAsJsonArray("unresolved_writes")) {
+            var check = row.getAsJsonObject();
+            latest.put(check.get("path").getAsString(), check.deepCopy());
+        }
+    }
+
     synchronized String pendingHash(String path) {
         JsonObject check = latest.get(path);
         return check != null && pending(check) ? check.get("sha256").getAsString() : null;

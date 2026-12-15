@@ -296,6 +296,16 @@ public final class WorkerService implements AutoCloseable {
         synchronized (this) {
             ensureOpen();
             Job job = find(id);
+            if (WorkerLimitCheckpoint.paused(job.document)) {
+                JsonObject updated = job.document.deepCopy();
+                updated.addProperty("status", "CANCELLED");
+                updated.addProperty("cancel_requested", true);
+                updated.addProperty("cancelled_at", Instant.now().toString());
+                updated.add("result", withStatus(updated.getAsJsonObject("result"), "CANCELLED"));
+                persist(job.id(), updated);
+                job.document = updated;
+                return view(job, false);
+            }
             if ("WAITING_ARCHITECT".equals(job.state())) {
                 job.document.addProperty("status", "CANCELLED");
                 job.document.addProperty("cancelled_at", Instant.now().toString());
@@ -602,6 +612,59 @@ public final class WorkerService implements AutoCloseable {
         }
     }
 
+    /** Reinstate only the host's immutable assignment, never a caller-supplied replacement. */
+    public synchronized JsonObject resume(String jobId, String pauseId) throws IOException {
+        ensureOpen();
+        Job previous = find(jobId);
+        if (WorkerLimitCheckpoint.replayed(previous.document, pauseId)) return view(previous, false);
+        return resume(previous, pauseId, false);
+    }
+
+    private JsonObject resume(Job previous, String pauseId, boolean automatic) throws IOException {
+        if (!WorkerLimitCheckpoint.paused(previous.document) || isRejected(previous)
+                || previous.document.has("result_persisted") || checkpointAdmissionClosed
+                || requiresVerification || acceptanceVerificationInProgress || closed
+                || previous.run != null && !previous.run.result().isDone()
+                || jobs.values().stream().anyMatch(other -> !TERMINAL.contains(other.state()))) {
+            throw new IllegalStateException("Verify the stopped worker and its pending actions before resuming");
+        }
+        WorkerToolOperations.requireIdleBelow(projectRoot);
+        JsonObject saved = WorkerLimitCheckpoint.checkedSnapshot(previous.document);
+        if (!sameCheckpoint(previous, saved)) {
+            throw new IllegalStateException("The saved project, verified sources or context changed after the pause");
+        }
+        JsonObject updated = WorkerLimitCheckpoint.requeue(previous.document, pauseId, automatic);
+        updated.addProperty("segment_id", UUID.randomUUID().toString());
+        if (STORE_JSON.toJson(updated).getBytes(StandardCharsets.UTF_8).length > 12 * 1024 * 1024) {
+            throw new IllegalStateException("Worker history is too large to continue safely");
+        }
+        Job next = new Job(updated);
+        persist(next);
+        jobs.put(next.id(), next);
+        executor.execute(() -> execute(next));
+        return view(next, false);
+    }
+
+    private boolean sameCheckpoint(Job job, JsonObject saved) throws IOException {
+        JsonObject actual = inputs(job.spec(), true);
+        JsonObject outputs = newOutputs(job.spec());
+        if (!actual.equals(saved.get("inputs_after")) || readOnlyInputsChanged(job, actual)
+                || !environment().equals(saved.get("environment"))
+                || !outputs.equals(saved.has("new_outputs_after") ? saved.get("new_outputs_after") : new JsonObject())) {
+            return false;
+        }
+        if (WorkerContextEvidence.enabled(job.spec()) && (!contextInputs(job.spec(), true).equals(saved.get("context_after"))
+                || !saved.get("context_after").equals(job.document.get("context_before")))) return false;
+        JsonObject evidence = saved.getAsJsonObject("verification");
+        if (evidence != null && (evidence.has("native_failure") || evidence.has("delivery_attempt")
+                || evidence.has("tool_operations_pending")
+                || evidence.has("requires_state_verification") && evidence.get("requires_state_verification").getAsBoolean())) {
+            return false;
+        }
+        return WorkerCorrections.matchesRevisions(evidence, actual, outputs)
+                && discoveredContextIsCurrent(job.spec(), saved);
+    }
+
     private void execute(Job job) {
         try {
             synchronized (this) {
@@ -610,7 +673,9 @@ public final class WorkerService implements AutoCloseable {
                     finish(job, terminal("INTERRUPTED", "previous_execution_requires_verification"));
                     return;
                 }
-                if (!inputs(job.spec(), true).equals(job.document.get("inputs_before"))) {
+                JsonObject saved = WorkerLimitCheckpoint.saved(job.document);
+                if (saved == null ? !inputs(job.spec(), true).equals(job.document.get("inputs_before"))
+                        : !sameCheckpoint(job, saved)) {
                     finish(job, terminal("FAILED", "inputs_changed_before_start"));
                     return;
                 }
@@ -630,13 +695,16 @@ public final class WorkerService implements AutoCloseable {
             }
             JsonObject execution = job.spec().deepCopy();
             synchronized (this) {
+                JsonObject saved = WorkerLimitCheckpoint.saved(job.document);
+                if (saved != null) execution.add(WorkerLimitCheckpoint.HOST_STATE, saved.deepCopy());
                 if (execution.has("architect_answer_id")) {
                     Job previous = find(required(execution, "previous_job_id"));
                     execution.add("architect_clarification", previous.document.getAsJsonObject("architect_answer").deepCopy());
                     execution.add("architect_question", previous.document.getAsJsonObject("question").deepCopy());
                 }
             }
-            WorkerBackend.Run run = backend.start(job.id(), execution, update -> checkpoint(job, update));
+            String segment = job.document.has("segment_id") ? required(job.document, "segment_id") : job.id();
+            WorkerBackend.Run run = backend.start(segment, execution, update -> checkpoint(job, update));
             synchronized (this) {
                 job.run = java.util.Objects.requireNonNull(run);
                 job.backendStarting = false;
@@ -737,7 +805,7 @@ public final class WorkerService implements AutoCloseable {
     }
 
     private synchronized void checkpoint(Job job, JsonObject update) {
-        if (closed || TERMINAL.contains(job.state())) return;
+        if (closed || TERMINAL.contains(job.state()) || jobs.get(job.id()) != job) return;
         if (update.has("metrics")) job.document.add("metrics", update.get("metrics").deepCopy());
         try {
             persist(job);
@@ -821,6 +889,12 @@ public final class WorkerService implements AutoCloseable {
             job.document.addProperty("requires_state_verification", job.startedNanos != 0 || job.document.has("started_at"));
             requiresVerification |= job.document.get("requires_state_verification").getAsBoolean();
         }
+        boolean paused = WorkerLimitCheckpoint.capture(job.document);
+        if (paused && WorkerLimitCheckpoint.safeBoundary(job.document)) {
+            job.document.addProperty("requires_state_verification", false);
+            requiresVerification = jobs.values().stream().anyMatch(other -> other.document.has("requires_state_verification")
+                    && other.document.get("requires_state_verification").getAsBoolean());
+        }
         try {
             persist(job);
         } catch (IOException failure) {
@@ -828,6 +902,15 @@ public final class WorkerService implements AutoCloseable {
             job.document.addProperty("requires_state_verification", true);
             requiresVerification = true;
             throw failure;
+        }
+        if (paused && WorkerLimitCheckpoint.automatic(job.document)) {
+            try {
+                resume(job, required(job.document.getAsJsonObject("limit_pause"), "pause_id"), true);
+            } catch (IOException | RuntimeException unsafe) {
+                // A durable manual pause is preferable to a failed or duplicated execution.
+                java.util.logging.Logger.getLogger(WorkerService.class.getName())
+                        .warning("Automatic continuation deferred for worker job " + job.id());
+            }
         }
     }
 
@@ -926,7 +1009,8 @@ public final class WorkerService implements AutoCloseable {
         }
         JsonArray inputs = spec.getAsJsonArray("input_files");
         if (inputs == null || inputs.isEmpty() || inputs.size() > 100) throw new IllegalArgumentException("Explicit input_files required");
-        for (String field : List.of("architect_clarification", "architect_question")) {
+        WorkerLimitCheckpoint.automaticRuns(spec);
+        for (String field : List.of("architect_clarification", "architect_question", WorkerLimitCheckpoint.HOST_STATE)) {
             if (spec.has(field)) throw new IllegalArgumentException("Architect context is resolved by the worker service");
         }
         if (verifyPreparedInputs && spec.has("assignment")) new PreparedWorkerTask(spec);
@@ -1042,6 +1126,7 @@ public final class WorkerService implements AutoCloseable {
             if (observation.metrics() != null) view.add("metrics", observation.metrics());
         }
         view.add("progress", progress(state, activity));
+        WorkerLimitCheckpoint.annotate(view);
         view.addProperty("worker_requires_verification", requiresVerification);
         view.addProperty("host_tool_operations_pending", WorkerToolOperations.pendingBelow(projectRoot));
         return view;
