@@ -29,9 +29,9 @@ public final class TestPilotActionContract {
             Map.entry("wait", new Action(Set.of("expect"), Set.of())),
             Map.entry("table_add", new Action(Set.of("table", "cells", "expect"), Set.of())),
             Map.entry("table_read", new Action(Set.of("table", "columns"),
-                    Set.of("max_rows", "expect_count", "expect_rows"))),
+                    Set.of("max_rows", "expect_count", "expect_rows", "row_key", "tolerances"))),
             Map.entry("table_select", new Action(Set.of("table", "match", "expect"), Set.of("max_rows", "expect_count"))),
-            Map.entry("sheet_assert", new Action(Set.of("element", "areas"), Set.of("fits"))),
+            Map.entry("sheet_assert", new Action(Set.of("element", "areas"), Set.of("fits", "tolerances"))),
             Map.entry("capture", new Action(Set.of("capture_name"), Set.of())));
 
     private static final JsonObject PROPERTIES = JsonParser.parseString("""
@@ -58,6 +58,10 @@ public final class TestPilotActionContract {
          "max_rows":{"type":"integer","minimum":1,"maximum":5000},
          "expect_count":{"type":"integer","minimum":0,"maximum":1000},
          "expect_rows":{"type":"array","maxItems":50,"items":{"type":"object","minProperties":1,"maxProperties":8,"additionalProperties":{"type":"string","maxLength":4096}}},
+         "row_key":{"type":"array","minItems":1,"maxItems":8,"uniqueItems":true,
+                    "items":{"type":"string","minLength":1,"maxLength":128}},
+         "tolerances":{"type":"object","minProperties":1,"maxProperties":32,
+                     "additionalProperties":{"type":"string","maxLength":32,"pattern":"^[0-9]+([.,][0-9]+)?$"}},
          "areas":{"type":"object","minProperties":1,"maxProperties":32,
                   "propertyNames":{"pattern":"^R[1-9][0-9]{0,5}C[1-9][0-9]{0,4}$"},"additionalProperties":{"type":"string","maxLength":4096}},
          "fits":{"type":"array","maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^R[1-9][0-9]{0,5}C[1-9][0-9]{0,4}$"}},
@@ -252,6 +256,9 @@ public final class TestPilotActionContract {
         if (step.containsKey("max_rows")) DirectClientTiming.integer(step, "max_rows", 50, 1,
                 actionName.equals("select_value") ? 5000 : 50);
         if (step.containsKey("expect_count")) DirectClientTiming.integer(step, "expect_count", 0, 0, 1000);
+        if (step.containsKey("row_key") && !step.containsKey("expect_rows")) {
+            throw new IllegalArgumentException("Row keys require expected rows");
+        }
         if (step.containsKey("expect_rows")) {
             if (!(step.get("expect_rows") instanceof List<?> rows) || rows.size() > 50) {
                 throw new IllegalArgumentException("expect_rows requires up to50 rows");
@@ -260,7 +267,27 @@ public final class TestPilotActionContract {
             for (Object row : rows) if (!textMap(row, "expect_rows", 8).keySet().equals(columns)) {
                 throw new IllegalArgumentException("Expected row keys must match columns");
             }
+            if (step.containsKey("expect_count") &&
+                    DirectClientTiming.integer(step, "expect_count", 0, 0, 1000) != rows.size()) {
+                throw new IllegalArgumentException("Expected row count and baseline disagree");
+            }
+            if (rows.size() > DirectClientTiming.integer(step, "max_rows", 50, 1, 50)) {
+                throw new IllegalArgumentException("Expected rows exceed the observation limit");
+            }
+            if (step.containsKey("row_key")) {
+                var keys = strings(step.get("row_key"), "row_key", 1, 8, 128);
+                if (!columns.containsAll(keys)) throw new IllegalArgumentException("Unknown row key column");
+                Set<List<String>> seen = new HashSet<>();
+                for (Object value : rows) {
+                    var row = textMap(value, "expect_rows", 8);
+                    var id = keys.stream().map(name -> (String) row.get(name)).toList();
+                    if (id.stream().anyMatch(String::isBlank) || !seen.add(id)) {
+                        throw new IllegalArgumentException("Baseline row keys must be unique and non-empty");
+                    }
+                }
+            }
         }
+        if (step.containsKey("tolerances")) validateTolerances(step, actionName);
         if (step.containsKey("areas")) {
             Map<String, Object> areas = textMap(step.get("areas"), "areas", 32);
             if (areas.keySet().stream().anyMatch(name -> !name.matches("R[1-9][0-9]{0,5}C[1-9][0-9]{0,4}"))) {
@@ -269,6 +296,25 @@ public final class TestPilotActionContract {
             if (step.containsKey("fits") && !areas.keySet().containsAll(strings(step.get("fits"), "fits", 0, 32, 32))) {
                 throw new IllegalArgumentException("fits must name asserted areas");
             }
+        }
+    }
+
+    private static void validateTolerances(Map<String, Object> step, String action) {
+        var tolerances = textMap(step.get("tolerances"), "tolerances", 32);
+        for (Object limit : tolerances.values()) {
+            String text = (String) limit;
+            if (text.length() > 32 || !text.matches("[0-9]+([.,][0-9]+)?")) {
+                throw new IllegalArgumentException("Use a nonnegative decimal tolerance");
+            }
+        }
+        if ("table_read".equals(action)) {
+            if (!(step.get("row_key") instanceof List<?> keys)
+                    || !((List<?>) step.get("columns")).containsAll(tolerances.keySet())
+                    || !java.util.Collections.disjoint(keys, tolerances.keySet())) {
+                throw new IllegalArgumentException("Table tolerances require exact keys and non-key columns");
+            }
+        } else if (!textMap(step.get("areas"), "areas", 32).keySet().containsAll(tolerances.keySet())) {
+            throw new IllegalArgumentException("Tolerance must belong to an asserted cell");
         }
     }
 

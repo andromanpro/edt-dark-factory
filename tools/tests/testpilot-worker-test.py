@@ -482,6 +482,65 @@ class TestPilotWorkerTests(unittest.TestCase):
                       "expected_form": DOCUMENT, "expect_count": 2, "expect_rows": [first, second]})
         self.assertTrue(self.api.handle(self.packet(steps))["success"])
 
+    def test_table_baseline_returns_specific_row_values_and_detects_missing_or_ambiguous_keys(self):
+        step = {"action": "table_read", "table": "Lines", "columns": ["Item", "Quantity"],
+                "row_key": ["Item"], "tolerances": {"Quantity": "0.01"}, "expected_form": DOCUMENT,
+                "expect_rows": [{"Item": "A", "Quantity": "135"}, {"Item": "B", "Quantity": "180"}]}
+        self.client.rows = [{"Item": "A", "Quantity": "135,01"}, {"Item": "B", "Quantity": "180.00"}]
+        accepted = self.api.handle(self.packet([step]))
+        self.assertTrue(accepted["success"])
+        self.assertIs(accepted["results"][0]["matched"], True)
+        self.client.rows[1]["Quantity"] = "190"
+        wrong = self.api.handle(self.packet([step]))
+        self.assertFalse(wrong["success"])
+        self.assertIs(wrong["matched"], False)
+        self.assertEqual(wrong["differences"], [
+            {"field": "Quantity", "expected": "180", "actual": "190", "row": {"Item": "B"}}])
+        self.client.rows.pop()
+        missing = self.api.handle(self.packet([step]))
+        self.assertEqual(missing["differences"][0]["field"], "row_present")
+        self.client.rows.append(dict(self.client.rows[0]))
+        ambiguous = self.api.handle(self.packet([step]))
+        self.assertIsNone(ambiguous["matched"])
+        self.assertFalse(ambiguous["outcome_unknown"])
+
+    def test_partial_table_is_unavailable_without_claiming_an_unknown_business_action(self):
+        self.client.truncated = True
+        step = {"action": "table_read", "table": "Lines", "columns": ["Item"], "expected_form": DOCUMENT,
+                "expect_count": 0}
+        result = self.api.handle(self.packet([step]))
+        self.assertIsNone(result["matched"])
+        self.assertEqual(result["comparison"], "unavailable")
+        self.assertFalse(result["action_dispatched"])
+        self.assertFalse(result["outcome_unknown"])
+
+    def test_mxl_reports_all_different_cells_and_the_last_verified_step(self):
+        self.client.form_name = PRINT
+        step = {"action": "sheet_assert", "element": "PrintSheet", "expected_form": PRINT,
+                "areas": {"R4C8": "378,00", "R4C1": "Synthetic item"}}
+        second = dict(step, areas={"R4C8": "52,50", "R4C1": "В том числе НДС"})
+        result = self.api.handle(self.packet([step, second, self.command()]))
+        self.assertEqual(result["completed_steps"], 1)
+        self.assertEqual(result["last_completed_step_index"], 0)
+        self.assertEqual(result["failed_step_index"], 1)
+        self.assertEqual(result["failed_action"], "sheet_assert")
+        self.assertEqual(result["comparison"], "mismatch")
+        self.assertEqual([item["actual"] for item in result["differences"]], ["378,00", "Synthetic item"])
+        self.assertEqual(self.client.effects, 0)
+        self.client.cells["R4C8"] = "52.49"
+        self.client.cells["R4C1"] = "В том числе НДС"
+        second["tolerances"] = {"R4C8": "0.01"}
+        self.assertTrue(self.api.handle(self.packet([second]))["success"])
+        self.client.cells["R4C8"] = None
+        self.assertIsNone(self.api.handle(self.packet([second]))["matched"])
+
+    def test_tolerance_is_explicit_and_never_accepts_nan_or_broken_grouping(self):
+        self.assertFalse(worker.equal_value("1 234,50", "1234.50", None))
+        self.assertTrue(worker.equal_value("1 234,50", "1234.50", "0"))
+        self.assertFalse(worker.equal_value("1 23", "123", "0"))
+        self.assertFalse(worker.equal_value("NaN", "1", "0"))
+        self.assertRaises(worker.Rejected, worker.equal_value, "2", "2", "-0.01")
+
     def test_truncated_table_result_never_passes_the_independent_assertion(self):
         self.client.truncated = True
         step = {"action": "table_read", "table": "Lines", "columns": ["Item"], "expected_form": DOCUMENT, "expect_count": 0}

@@ -76,7 +76,7 @@ final class WorkerUiRunTool extends AbstractTool {
         if(!assignment.has("ui_execution")||!assignment.get("ui_execution").isJsonObject())throw new IllegalArgumentException("Assigned UI execution policy required");
         JsonObject policy=assignment.getAsJsonObject("ui_execution").deepCopy();
         Set<String> required=Set.of("target","base_uuid","cases","windows","operation_timeout_s","readiness_timeout_s");
-        Set<String> allowed=new java.util.HashSet<>(required);allowed.addAll(Set.of("driver","forms","test_user"));
+        Set<String> allowed=new java.util.HashSet<>(required);allowed.addAll(Set.of("driver","forms","test_user","baselines"));
         if(!policy.keySet().containsAll(required)||!allowed.containsAll(policy.keySet()))throw new IllegalArgumentException("UI execution policy fields differ from the contract");
         String driver=TestPilotActionContract.driver(JSON.fromJson(policy,Map.class));
         com.codepilot1c.core.edt.development.TestClientAccess.requestedUser(JSON.fromJson(policy,Map.class));
@@ -97,7 +97,55 @@ final class WorkerUiRunTool extends AbstractTool {
             int maximum=field.equals("operation_timeout_s")?300:180;
             if(seconds<minimum||seconds>maximum)throw new IllegalArgumentException("Assigned UI timeout exceeds native limits");
         }
+        if (policy.has("baselines")) validateBaselines(policy,driver);
         return policy;
+    }
+
+    private static void validateBaselines(JsonObject policy,String driver) {
+        if (!"testpilot".equals(driver) || !policy.get("baselines").isJsonObject()) {
+            throw new IllegalArgumentException("Only TestPilot supports pinned UI baselines");
+        }
+        var entries = policy.getAsJsonObject("baselines");
+        if (entries.isEmpty() || !PreparedWorkerTask.strings(policy,"cases",32).containsAll(entries.keySet())) {
+            throw new IllegalArgumentException("Each baseline requires an assigned UI case");
+        }
+        var forms = PreparedWorkerTask.strings(policy,"forms",32);
+        var windows = windows(policy);
+        for (var entry : entries.entrySet()) {
+            if (!entry.getValue().isJsonArray() || entry.getValue().getAsJsonArray().isEmpty()
+                    || entry.getValue().getAsJsonArray().size() > 8) {
+                throw new IllegalArgumentException("A baseline contains 1..8 read-only steps");
+            }
+            for (var value : entry.getValue().getAsJsonArray()) {
+                if (!value.isJsonObject()) throw new IllegalArgumentException("A baseline step must be an object");
+                var step = TaskSessionService.object(JSON.fromJson(value, Map.class));
+                TestPilotActionContract.validateStep(step,policy.get("operation_timeout_s").getAsInt());
+                var expect = TaskSessionService.object(step.get("expect"));
+                String action = (String)step.get("action");
+                if (!Set.of("wait","table_read","sheet_assert").contains(action)
+                        || !step.containsKey("expected_form") || !forms.contains(step.get("expected_form"))
+                        || ("table_read".equals(action) && !step.containsKey("expect_rows") && !step.containsKey("expect_count"))
+                        || ("wait".equals(action) && !expect.containsKey("fields") && !expect.containsKey("elements"))
+                        || (step.containsKey("expected_window") && !windows.contains(step.get("expected_window")))
+                        || (expect.containsKey("window") && !windows.contains(expect.get("window")))
+                        || (expect.containsKey("form") && !forms.contains(expect.get("form")))) {
+                    throw new IllegalArgumentException("Baseline must inspect assigned form state without actions");
+                }
+            }
+        }
+    }
+
+    private static Object withBaseline(JsonObject policy, Map<String,Object> input) {
+        String name = (String)input.get("case_name");
+        var entries = policy.getAsJsonObject("baselines");
+        if (entries == null || !entries.has(name)) return input.get("steps");
+        if (!(input.get("steps") instanceof java.util.List<?> steps) || steps.isEmpty()) {
+            throw new IllegalArgumentException("Explicit steps reaching the baseline form are required");
+        }
+        var combined = new java.util.ArrayList<Object>(steps);
+        for (var step : entries.getAsJsonArray(name)) combined.add(JSON.fromJson(step, Map.class));
+        if (combined.size() > 16) throw new IllegalArgumentException("Reserve space for assigned baseline steps");
+        return combined;
     }
 
     private static Set<String> windows(JsonObject policy) {
@@ -116,6 +164,7 @@ final class WorkerUiRunTool extends AbstractTool {
                 +(task.uiExecution().has("driver")?task.uiExecution().get("driver").getAsString():"direct")+". "
                 +"Supply case_name, idempotency_key and 1..16 explicit semantic steps. The host supplies project, base, driver, budgets and final screenshots. "
                 +"Only assigned windows/forms are allowed. TestPilot supports exact expected_form for changing captions, sheet_assert, named captures and saved-document navigation within the batch. "
+                +"The host appends assigned read-only baselines within the 16-step limit. Read summary.differences on mismatch. "
                 +"The same key observes its original attempt. Owned work and cleanup settle before return. "
                 +"Unknown business results return control to the architect. UI receipts and screenshots survive cleanup.";
     }
@@ -151,7 +200,7 @@ final class WorkerUiRunTool extends AbstractTool {
         request.put("project",project.getName());
         request.put("base_uuid",policy.get("base_uuid").getAsString());
         request.put("idempotency_key","worker:"+TaskSessionService.fingerprint(java.util.List.of(owner,input.get("case_name"),idempotency,revisionKey())));
-        request.put("steps",input.get("steps"));
+        request.put("steps",withBaseline(policy,input));
         request.put("capture","final_and_failure");
         request.put("auto_cleanup",true);
         request.put("operation_timeout_s",policy.get("operation_timeout_s").getAsInt());

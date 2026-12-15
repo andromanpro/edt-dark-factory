@@ -11,6 +11,46 @@ import com.codepilot1c.core.tools.development.EdtUiRunTool;
 import com.google.gson.JsonParser;
 
 public class TestPilotActionContractTest {
+    @Test public void keysAndToleranceRequireAnUnambiguousBaseline() {
+        var row = Map.of("Item","Paper","Total","135");
+        var step = new LinkedHashMap<String,Object>(Map.of(
+                "action","table_read","expected_form","Document.Order.Form","table","Lines",
+                "columns",List.of("Item","Total"),"row_key",List.of("Item"),
+                "expect_rows",List.of(row),"tolerances",Map.of("Total","0.01")));
+        TestPilotActionContract.validateStep(step,25);
+        for (var bad : List.of(Map.of("Item","0"),Map.of("Unknown","1"),Map.of("Total","-1"),
+                Map.of("Total","1e5"),Map.of("Total","NaN"))) {
+            step.put("tolerances",bad);
+            assertThrows(IllegalArgumentException.class,()->TestPilotActionContract.validateStep(step,25));
+        }
+        step.remove("tolerances");
+        step.put("expect_rows",List.of(row,row));
+        assertThrows(IllegalArgumentException.class,()->TestPilotActionContract.validateStep(step,25));
+        step.remove("expect_rows");
+        assertThrows(IllegalArgumentException.class,()->TestPilotActionContract.validateStep(step,25));
+        var sheet = new LinkedHashMap<String,Object>(Map.of("action","sheet_assert","expected_form","CommonForm.Print",
+                "element","Print","areas",Map.of("R2C4","52,50"),"tolerances",Map.of("R2C4","0,01")));
+        TestPilotActionContract.validateStep(sheet,25);
+        sheet.put("tolerances",Map.of("R9C9","0,01"));
+        assertThrows(IllegalArgumentException.class,()->TestPilotActionContract.validateStep(sheet,25));
+    }
+
+    @Test public void summaryRetainsFailedCellAndLastVerifiedStepButOmitsOtherValues() {
+        var differences = List.of(Map.of("field","R2C4","expected","52,50","actual",""));
+        Map<String,Object> full = Map.of("action","batch","success",false,"completed_steps",1,
+                "failed_action","sheet_assert","failed_step_index",1,"last_completed_step_index",0,
+                "differences",differences,"comparison","mismatch","matched",false,
+                "results",List.of(Map.of("step_index",0,"success",true,"postcondition_verified",true),
+                        Map.of("step_index",1,"action","sheet_assert","success",false,
+                                "postcondition_verified",false,"cells",Map.of("R3C1","other value"))));
+        var summary = DirectTestClientService.present(full,Map.of("action","batch","response_mode","summary",
+                "steps",List.of(Map.of(),Map.of())),"test");
+        assertEquals(differences,summary.get("differences"));
+        assertEquals(0,summary.get("last_completed_step_index"));
+        assertEquals("sheet_assert",summary.get("failed_action"));
+        assertFalse(summary.toString().contains("other value"));
+    }
+
     @Test public void referenceChoiceRequiresOneSelectorAndAllowsBoundedExactColumns() {
         var step = new java.util.LinkedHashMap<String, Object>(Map.of("action", "select_value", "element", "Order",
                 "expected_form", "Document.Purchase.Form", "match", Map.of("Number", "001", "Date", "09.10.2023"),

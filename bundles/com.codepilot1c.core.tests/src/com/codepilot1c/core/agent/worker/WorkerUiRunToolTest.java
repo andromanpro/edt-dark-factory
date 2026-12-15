@@ -179,6 +179,47 @@ public class WorkerUiRunToolTest {
         return arguments;
     }
 
+    @Test public void hostAppendsTheAssignedBaselineEvenIfTheAgentSuppliesAnEasierCheck() throws Exception {
+        testpilotTool();
+        var policy = specification.getAsJsonObject("assignment").getAsJsonObject("ui_execution");
+        policy.add("baselines",JsonParser.parseString("""
+                {"positive":[{"action":"sheet_assert","expected_form":"Document.Purchase.Form.Object",
+                  "element":"Print","areas":{"R1C2":"52,50"},"tolerances":{"R1C2":"0.01"}}]}
+                """));
+        var assigned = testpilotTool();
+        var args = testpilotArguments();
+        var steps = (List<?>)assigned.request(args).get("steps");
+        assertEquals(2,steps.size());
+        assertEquals(1,((List<?>)args.get("steps")).size());
+        var last = TaskSessionService.object(steps.get(1));
+        assertEquals("52,50",TaskSessionService.object(last.get("areas")).get("R1C2"));
+        args.put("baselines",Map.of());
+        assertThrows(IllegalArgumentException.class,()->assigned.request(args));
+        var tooLong = testpilotArguments();
+        tooLong.put("steps",java.util.Collections.nCopies(16,steps.get(0)));
+        assertThrows(IllegalArgumentException.class,()->assigned.request(tooLong));
+    }
+
+    @Test public void pinnedChecksCannotSendActionsOrReferenceOtherCasesAndForms() throws Exception {
+        testpilotTool();
+        var policy = specification.getAsJsonObject("assignment").getAsJsonObject("ui_execution");
+        for (String invalid : List.of(
+                """
+                {"positive":[{"action":"command","element":"Save","expected_form":"Document.Purchase.Form.Object",
+                 "expect":{"window":"Fixture"}}]}
+                """,
+                """
+                {"unknown":[{"action":"sheet_assert","expected_form":"Document.Purchase.Form.Object",
+                 "element":"Print","areas":{"R1C2":"0"}}]}
+                """,
+                """
+                {"positive":[{"action":"sheet_assert","expected_form":"Foreign","element":"Print","areas":{"R1C2":"0"}}]}
+                """)) {
+            policy.add("baselines",JsonParser.parseString(invalid));
+            assertThrows(IllegalArgumentException.class,()->new PreparedWorkerTask(specification));
+        }
+    }
+
     @Test public void assignedTestpilotDriverIsHostOwnedAndWorksThroughTheNormalTool()throws Exception {
         var assigned=testpilotTool();
         var request=assigned.request(testpilotArguments());

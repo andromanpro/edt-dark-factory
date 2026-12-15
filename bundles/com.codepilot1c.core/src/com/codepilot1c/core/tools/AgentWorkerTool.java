@@ -119,6 +119,9 @@ public final class AgentWorkerTool extends AbstractTool {
                     "windows":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string"}},
                     "driver":{"enum":["direct","testpilot"],"default":"direct"},
                     "forms":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","minLength":1,"maxLength":512}},
+                    "baselines":{"type":"object","minProperties":1,"maxProperties":32,
+                      "description":"TestPilot only. Case name to 1..8 immutable public read-only steps appended by the host. Require an assigned expected_form. Use wait for fields/elements, table_read with expect_rows or count, or sheet_assert with areas.",
+                      "additionalProperties":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"object"}}},
                     "operation_timeout_s":{"type":"integer","minimum":5,"maximum":300},
                     "readiness_timeout_s":{"type":"integer","minimum":10,"maximum":180}
                   },"allOf":[{"if":{"required":["driver"],"properties":{"driver":{"const":"testpilot"}}},"then":{"required":["forms"]},"else":{"not":{"required":["forms"]}}}],"description":"Assigned UI cases, pinned test base and driver. TestPilot requires exact allowed form names for dynamic captions. The worker supplies semantic steps, while the host owns launch, cleanup and primary evidence."},

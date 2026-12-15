@@ -2,7 +2,7 @@
 """Bounded semantic UI adapter over the pinned public testpilot.Client API."""
 from collections import Counter
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 import hashlib
 import json
 import os
@@ -36,6 +36,88 @@ class ApplicationWindowError(Rejected):
         if details:
             self.observation["details"] = details
         super().__init__(message or "1C opened an ErrorWindow, but the dialog text could not be read.")
+
+
+def comparable_number(value):
+    """Numeric comparison is opt-in. Accept 1C decimal separators and spaces between digit groups."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    text = value.strip().replace("\u00a0", " ").replace("\u202f", " ")
+    if not re.fullmatch(r"[+-]?(?:[0-9]{1,3}(?: [0-9]{3})+|[0-9]+)(?:[.,][0-9]+)?", text):
+        return None
+    return Decimal(text.replace(" ", "").replace(",", "."))
+
+
+def equal_value(actual, expected, tolerance):
+    if tolerance is None:
+        return actual == expected
+    a, e, delta = map(comparable_number, (actual, expected, tolerance))
+    if delta is None or delta < 0 or e is None:
+        raise Rejected("Invalid decimal expectation or tolerance")
+    with localcontext() as precision:
+        precision.prec = 140
+        return a is not None and abs(a - e) <= delta
+
+
+def difference(field, expected, actual, **details):
+    def clip(item):
+        if isinstance(item, str) and len(item) > 200:
+            return item[:199] + "…"
+        return item
+    return dict(field=field, expected=clip(expected), actual=clip(actual), **details)
+
+
+def compare_table(step, result):
+    rows = result.get("rows")
+    columns = step["columns"]
+    if (result.get("ok") is not True or result.get("truncated") is True
+            or not isinstance(rows, list) or type(result.get("row_count")) is not int
+            or result["row_count"] != len(rows) or len(rows) > step.get("max_rows", 50)
+            or any(not isinstance(row, dict) or not all(c in row for c in columns) for row in rows)):
+        return None, [difference("table", "complete", "incomplete")]
+    expected = step.get("expect_rows")
+    errors = []
+    if "expect_count" in step and len(rows) != step["expect_count"]:
+        errors.append(difference("row_count", step["expect_count"], len(rows)))
+    keys = step.get("row_key")
+    tolerances = step.get("tolerances", {})
+    if expected is not None and keys:
+        def keyed(items):
+            result = {}
+            for row in items:
+                key = tuple(row.get(c) for c in keys)
+                if any(not isinstance(v, str) or not v.strip() for v in key) or key in result:
+                    return None
+                result[key] = row
+            return result
+        target, actual = keyed(expected), keyed(rows)
+        if target is None or actual is None:
+            return None, [difference("row_key", "unique", "missing_or_duplicate")]
+        for key in sorted(target.keys() | actual.keys()):
+            identity = {c: str(v)[:128] for c, v in zip(keys, key)}
+            if key not in actual or key not in target:
+                errors.append(difference("row_present", key in target, key in actual, row=identity))
+                continue
+            for column in columns:
+                left, right = actual[key][column], target[key][column]
+                if not equal_value(left, right, tolerances.get(column)):
+                    errors.append(difference(column, right, left, row=identity))
+    elif expected is not None:
+        if tolerances:
+            raise Rejected("Tolerant table comparison requires row_key")
+        def grouped(items):
+            return Counter(tuple(row[c] for c in columns) for row in items)
+        target, actual = grouped(expected), grouped(rows)
+        for key in target.keys() | actual.keys():
+            if target[key] != actual[key]:
+                errors.append(difference("row_count", target[key], actual[key],
+                                         row={c: str(v)[:128] for c, v in zip(columns, key)}))
+    return not errors, errors[:10]
+
+
+def comparison_status(matched, differences):
+    return {"matched": matched, "comparison": "unavailable" if matched is None else
+            "match" if matched else "mismatch", "differences": differences[:10]}
 
 
 class Worker:
@@ -437,18 +519,14 @@ class Worker:
             detail["table"] = added
         elif action == "table_read":
             table = self.element(form, step["table"], "Table")
-            rows = self.mutate(table, "read_rows", columns=step["columns"], max_rows=step.get("max_rows", 50))
-            if rows.get("ok") is not True or rows.get("truncated") is True or rows.get("row_count") is None:
-                raise Rejected("Table read is incomplete")
-            actual = rows.get("rows", [])
-            matched = "expect_count" not in step or rows["row_count"] == step["expect_count"]
-            if "expect_rows" in step:
-                normalize = lambda values: Counter(tuple((key, row.get(key)) for key in step["columns"]) for row in values)
-                matched = matched and normalize(actual) == normalize(step["expect_rows"])
+            rows = self.api(table, "read_rows", columns=step["columns"], max_rows=step.get("max_rows", 50))
+            matched, differences = compare_table(step, rows)
             detail["table"] = rows
-            if not matched:
+            if matched is not True or "expect_rows" in step or "expect_count" in step:
+                detail.update(comparison_status(matched, differences))
+            if matched is not True:
                 return {"success": False, "postcondition_verified": False, "outcome_unknown": False,
-                        "action": action, "action_dispatched": self.dispatched, **detail}
+                        "action": action, "action_dispatched": False, **detail}
         elif action == "table_select":
             table = self.element(form, step["table"], "Table")
             detail["selection"] = self.select_row(table, step)
@@ -456,9 +534,10 @@ class Worker:
             field = self.element(form, step["element"], "EditField")
             if field.info.get("type") != "SpreadsheetDocumentField":
                 raise Rejected("Expected an actual spreadsheet document field")
-            cells, verified = self.observe_sheet(field, step)
+            cells, verified, differences = self.observe_sheet(field, step)
             detail["cells"] = cells
-            if not verified:
+            detail.update(comparison_status(verified, differences))
+            if verified is not True:
                 return {"success": False, "postcondition_verified": False, "outcome_unknown": False,
                         "action": action, "action_dispatched": False, **detail}
         elif action == "capture":
@@ -551,20 +630,27 @@ class Worker:
         deadline = min(self.deadline, time.monotonic() + step.get("wait_timeout_ms", 0) / 1000)
         while True:
             cells = {}
-            verified = True
+            differences = []
+            unreadable = False
             for area, expected in step["areas"].items():
                 value = self.api(field, "get_area_text", area=area, check=False)
                 cells[area] = value
-                if value.get("ok") is not True or value.get("text") != expected:
-                    verified = False
-                    break
+                if value.get("ok") is not True or not isinstance(value.get("text"), str):
+                    unreadable = True
+                    differences.append(difference(area, expected, "unavailable"))
+                    continue
+                if not equal_value(value["text"], expected, step.get("tolerances", {}).get(area)):
+                    differences.append(difference(area, expected, value["text"]))
                 if area in step.get("fits", []):
                     bounds = self.api(field, "text_within_area_bounds", area=area, check=False)
                     value["bounds"] = bounds
-                    verified = verified and bounds.get("ok") is True and bounds.get("fits") is True
+                    if bounds.get("ok") is not True or type(bounds.get("fits")) is not bool:
+                        unreadable = True
+                    if bounds.get("ok") is not True or bounds.get("fits") is not True:
+                        differences.append(difference(area + ".fits", True, bounds.get("fits")))
             remaining = deadline - time.monotonic()
-            if verified or remaining <= 0:
-                return cells, verified
+            if not differences or remaining <= 0:
+                return cells, None if unreadable else not differences, differences
             time.sleep(min(.15, remaining))
             _, current_form, public = self.window()
             self.require_identity(step, public)
@@ -632,6 +718,24 @@ class Worker:
                 "results": self.partial, "action_dispatched": any(row.get("action_dispatched") for row in self.partial),
                 "artifacts": self.captures, "driver": "testpilot", "api_journal": str(self.artifacts)}
 
+    def annotate_progress(self, request, result):
+        steps = request.get("steps")
+        if not isinstance(steps, list):
+            return
+        count = sum(item.get("postcondition_verified") is True for item in self.partial)
+        result["completed_steps"] = count
+        if count:
+            result["last_completed_step_index"] = count - 1
+        if result.get("success") is not True and count < len(steps):
+            result.setdefault("failed_step_index", count)
+            if isinstance(steps[count], dict):
+                result["failed_action"] = steps[count].get("action")
+            if len(self.partial) > count:
+                failed = self.partial[count]
+                for key in ("comparison", "matched", "differences"):
+                    if key in failed:
+                        result[key] = failed[key]
+
     def handle(self, request):
         self.dispatched = False
         self.partial = []
@@ -641,7 +745,10 @@ class Worker:
                 raise Rejected("Invalid operation_timeout_s")
             budget = request.get("startup_timeout_ms", seconds * 1000)
             self.deadline = time.monotonic() + budget / 1000
-            return self.dispatch(request)
+            result = self.dispatch(request)
+            if request.get("action") == "batch":
+                self.annotate_progress(request, result)
+            return result
         except Exception as failure:
             unknown = self.dispatched
             transport = not isinstance(failure, Rejected)
@@ -652,6 +759,8 @@ class Worker:
                       "state": "outcome_unknown" if unknown else "transport_failed" if transport else "rejected",
                       "reason": type(failure).__name__, "results": self.partial, "artifacts": self.captures,
                       "message": str(failure)[:400] if isinstance(failure, Rejected) else "Public TestPilot call failed; inspect saved evidence"}
+            if request.get("action") == "batch":
+                self.annotate_progress(request, result)
             if self.artifacts is not None:
                 result["api_journal"] = str(self.artifacts)
             return result
