@@ -7,6 +7,13 @@
  */
 package com.codepilot1c.core.edt.ast;
 
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 
@@ -42,6 +49,53 @@ public final class BmSyncHelper {
 
     /** Upper bound for the BM recompute wait. Normal single-module recompute is sub-second. */
     public static final long DEFAULT_WAIT_MS = 30_000L;
+
+    // A native wait may ignore interrupts. Do not accumulate blocked readers or queue stale work.
+    private static final Semaphore WAIT_SLOTS = new Semaphore(4);
+
+    /**
+     * Bound a read-only EDT wait independently of the native timeout. EDT 2026.2.2 may call
+     * Object.wait() without a deadline while publishing context notifications. A managed
+     * CompletableFuture wait also lets a worker pool run the notification awaited by its writer.
+     * The caller alone owns writes and validation scheduling.
+     */
+    public static boolean awaitDerived(long waitMs, Callable<Boolean> computation) throws InterruptedException {
+        if (Thread.interrupted()) throw new InterruptedException();
+        if (waitMs <= 0 || !WAIT_SLOTS.tryAcquire()) return false;
+        long started = System.nanoTime();
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        Thread reader;
+        try {
+            reader = new Thread(() -> {
+                try {
+                    result.complete(computation.call());
+                } catch (Throwable failure) {
+                    result.completeExceptionally(failure);
+                } finally {
+                    WAIT_SLOTS.release();
+                }
+            }, "edt-derived-data-wait");
+            reader.setDaemon(true);
+            reader.start();
+        } catch (RuntimeException | Error failure) {
+            WAIT_SLOTS.release();
+            throw failure;
+        }
+        try {
+            long left = TimeUnit.MILLISECONDS.toNanos(waitMs) - (System.nanoTime() - started);
+            return left > 0 && Boolean.TRUE.equals(result.get(left, TimeUnit.NANOSECONDS));
+        } catch (TimeoutException elapsed) {
+            return false;
+        } catch (ExecutionException failed) {
+            Throwable cause = failed.getCause();
+            if (cause instanceof InterruptedException interrupted) throw interrupted;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new IllegalStateException(cause);
+        } finally {
+            if (!result.isDone()) reader.interrupt();
+        }
+    }
 
     private BmSyncHelper() {
     }
@@ -92,7 +146,7 @@ public final class BmSyncHelper {
                 return false;
             }
 
-            boolean done = ddManager.waitImportantDataComputations(waitMs);
+            boolean done = awaitDerived(waitMs, () -> ddManager.waitImportantDataComputations(waitMs));
             if (!done) {
                 LOG.warn("BmSyncHelper: derived-data wait timed out after %d ms for %s; BM may lag until next recompute", //$NON-NLS-1$
                         waitMs, file.getFullPath());

@@ -18,6 +18,7 @@ import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.jobs.Job;
 import com._1c.g5.v8.derived.IDerivedDataManager;
 import com.codepilot1c.core.edt.editor.EdtEditorService;
+import com.codepilot1c.core.edt.ast.BmSyncHelper;
 import com.codepilot1c.core.edt.metadata.EdtMetadataGateway;
 import com.codepilot1c.core.internal.VibeCorePlugin;
 
@@ -191,7 +192,7 @@ public final class SavedBslValidation {
 
         @Override
         public boolean await(long waitMs) throws InterruptedException {
-            return derived.waitAllComputations(waitMs) && derived.isAllComputed();
+            return BmSyncHelper.awaitDerived(waitMs, () -> derived.waitAllComputations(waitMs) && derived.isAllComputed());
         }
     }
 }
