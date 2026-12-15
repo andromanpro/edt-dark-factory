@@ -120,6 +120,35 @@ def comparison_status(matched, differences):
             "match" if matched else "mismatch", "differences": differences[:10]}
 
 
+def compare_observation(expect, observed):
+    """Report only assigned values from the last read on the requested form."""
+    if observed is None:
+        return None, [difference("observation", "complete", "unavailable")]
+    for key, prop in (("window", "title"), ("form", "form_name")):
+        if key in expect and expect[key] != observed["window"].get(prop):
+            return None, [difference(key, expect[key], observed["window"].get(prop))]
+    differences = []
+    incomplete = False
+    for name, value in expect.get("fields", {}).items():
+        actual = observed["values"].get(name)
+        if actual != value:
+            incomplete |= actual is None
+            differences.append(difference(name, value, actual))
+    for name, flags in expect.get("elements", {}).items():
+        found = [item for item in observed["elements"] if item.get("name") == name]
+        if len(found) > 1:
+            raise Rejected("Ambiguous expected element: " + name)
+        if not found:
+            differences.append(difference(name, "present", "missing"))
+            continue
+        for key, value in flags.items():
+            actual = found[0].get(key)
+            if actual is not value:
+                incomplete |= type(actual) is not bool
+                differences.append(difference(name + "." + key, value, actual))
+    return None if incomplete else not differences, differences[:10]
+
+
 class Worker:
     def __init__(self, client_factory=None, processes=None):
         self.client_factory = client_factory
@@ -372,16 +401,10 @@ class Worker:
             try:
                 last = self.capture_state({"view": "values", "fields": list(expect.get("fields", {})),
                                            "element_states": bool(expect.get("elements"))}, detect_error=detect_error)
-                window = last["window"]
-                matches = ("window" not in expect or expect["window"] == window["title"])
-                matches = matches and ("form" not in expect or expect["form"] == window["form_name"])
-                matches = matches and all(last["values"].get(name) == value for name, value in expect.get("fields", {}).items())
-                for name, flags in expect.get("elements", {}).items():
-                    found = [item for item in last["elements"] if item.get("name") == name]
-                    if len(found) > 1:
-                        raise Rejected("Ambiguous expected element: " + name)
-                    matches = matches and len(found) == 1 and all(found[0].get(key) is value for key, value in flags.items())
-                if matches:
+                matched, differences = compare_observation(expect, last)
+                if matched is True:
+                    if request.get("action") == "wait":
+                        last.update(comparison_status(True, []))
                     last["wait"] = {"satisfied": True, "attempts": attempts}
                     return last
             except ApplicationWindowError as failure:
@@ -389,10 +412,13 @@ class Worker:
                         "application_error": failure.observation,
                         "wait": {"satisfied": False, "attempts": attempts}}
             except Pending:
-                pass
+                # A previous readable form is no longer evidence for the current one.
+                last = None
+                matched, differences = compare_observation(expect, last)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return {"success": False, "state": "condition_timeout", "postcondition_verified": False,
+                        **comparison_status(matched, differences),
                         "outcome_unknown": False, "last_observation": last, "wait": {"satisfied": False, "attempts": attempts}}
             time.sleep(min(.1, remaining))
 

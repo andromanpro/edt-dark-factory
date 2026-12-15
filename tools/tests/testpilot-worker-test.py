@@ -599,6 +599,48 @@ class TestPilotWorkerTests(unittest.TestCase):
         with self.assertRaises(worker.Rejected):
             worker.Worker.verify_fill(result, {"A": "1", "B": "2"})
 
+    def test_wait_reports_only_assigned_field_and_element_differences(self):
+        step = {"action": "wait", "expected_form": DOCUMENT, "wait_timeout_ms": 0,
+                "expect": {"fields": {"Total": "378"}, "elements": {"Calculate": {"enabled": False}}}}
+        summary = self.api.handle(self.packet([step]))
+        self.assertEqual("mismatch", summary["comparison"])
+        self.assertEqual([{"field": "Total", "expected": "378", "actual": "0"},
+                          {"field": "Calculate.enabled", "expected": False, "actual": True}],
+                         summary["differences"])
+        self.assertFalse(summary["outcome_unknown"])
+        self.assertEqual(0, self.client.effects)
+        self.client.values["Total"] = "378"
+        step["expect"]["elements"]["Calculate"]["enabled"] = True
+        receipt = self.api.handle(self.packet([step]))
+        self.assertEqual("match", receipt["results"][0]["comparison"])
+        self.assertEqual(0, self.client.effects)
+
+    def test_wait_without_current_assigned_form_does_not_accuse_a_field(self):
+        step = {"action": "wait", "expected_form": PRINT, "wait_timeout_ms": 0,
+                "expect": {"fields": {"Total": "378"}}}
+        summary = self.api.handle(self.packet([step]))
+        self.assertIsNone(summary["matched"])
+        self.assertEqual("unavailable", summary["comparison"])
+        self.assertEqual("form", summary["differences"][0]["field"])
+        self.client.missing_element = "Total"
+        step["expected_form"] = DOCUMENT
+        summary = self.api.handle(self.packet([step]))
+        self.assertIsNone(summary["matched"])
+        self.assertNotIn("actual_values", summary)
+        self.assertEqual("unavailable", summary["comparison"])
+
+    def test_wait_does_not_publish_stale_mismatch_after_an_incomplete_read(self):
+        self.api.deadline = worker.time.monotonic() + 5
+        seen = {"success": True, "window": {"title": "Purchase", "form_name": DOCUMENT},
+                "values": {"Total": "0"}, "elements": []}
+        with patch.object(self.api, "capture_state", side_effect=[seen, worker.Pending("loading")]), \
+                patch.object(worker.time, "sleep"), patch.object(worker.time, "monotonic", side_effect=[0, 0, 1]):
+            result = self.api.act({"action": "wait", "expected_form": DOCUMENT, "wait_timeout_ms": 500,
+                                   "expect": {"fields": {"Total": "378"}}})
+        self.assertIsNone(result["matched"])
+        self.assertEqual("unavailable", result["comparison"])
+        self.assertFalse(result["success"])
+
     def test_wait_repeats_only_observations_until_the_assigned_form_is_readable(self):
         self.api.deadline = worker.time.monotonic() + 5
         expected = {"success": True, "window": {"title": "Later", "form_name": PRINT}, "values": {}, "elements": []}
