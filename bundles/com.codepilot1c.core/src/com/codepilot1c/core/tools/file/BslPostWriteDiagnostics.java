@@ -6,6 +6,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
 
 import com.codepilot1c.core.diagnostics.BslSilentTypeLinter;
+import com.codepilot1c.core.edt.development.TaskBslDiagnostics;
 import com.codepilot1c.core.edt.development.WorkerBslValidation;
 import com.codepilot1c.core.tools.ToolExecutionContext;
 import com.codepilot1c.core.tools.ToolRegistry;
@@ -30,6 +31,17 @@ final class BslPostWriteDiagnostics {
                 JsonObject data = write.getStructuredData() == null ? new JsonObject() : write.getStructuredData().deepCopy();
                 data.add("worker_validation", check);
                 return ToolResult.success(write.getContent(), write.getType(), data).withSourceChange(change);
+            });
+        }
+        if (TaskBslDiagnostics.enabled() && write.isSuccess() && change != null
+                && change.path().startsWith("src/") && change.path().toLowerCase(java.util.Locale.ROOT).endsWith(".bsl")) {
+            return CompletableFuture.supplyAsync(() -> {
+                var check = WorkerBslValidation.inspect(change.project(), change.path(), change.afterSha256());
+                var data = write.getStructuredData() == null ? new JsonObject() : write.getStructuredData().deepCopy();
+                data.add("post_write_diagnostics", check);
+                var message = check.get("message").getAsString();
+                if (check.has("bsl_ls")) message += "\n" + TaskBslDiagnostics.summary(check.getAsJsonObject("bsl_ls"));
+                return ToolResult.success(write.getContent() + "\n" + message, write.getType(), data).withSourceChange(change);
             });
         }
         return afterWrite(write, (name, args) -> {

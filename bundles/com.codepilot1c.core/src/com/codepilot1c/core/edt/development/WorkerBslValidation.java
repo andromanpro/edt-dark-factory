@@ -23,11 +23,15 @@ public final class WorkerBslValidation {
             IProject project = ResourcesPlugin.getWorkspace().getRoot().getProject(projectName);
             var file = project.getFile(path);
             var check = EdtChangeSetService.checkedErrors(project, file, path, sha256, 20000);
-            return describe(path, sha256, check, () -> {
+            var observation = describe(path, sha256, check, () -> {
                 var links = new EdtProjectContextService().execute(projectName, "inspect", null, true, false).after();
                 if (!links.cacheMatchesPersistent()) return "project_context_mismatch";
                 return links.effectiveContexts().isEmpty() ? "no_effective_context" : "linked";
             });
+            if (!TaskBslDiagnostics.enabled() || !"completed".equals(check.status())
+                    || !path.toLowerCase(Locale.ROOT).endsWith(".bsl")) return observation;
+            var ls = TaskBslDiagnostics.inspect(file.getFullPath().toPortableString(), sha256);
+            return TaskBslDiagnostics.combine(observation, ls);
         } catch (Exception | LinkageError failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             return describe(path, sha256, new EdtChangeSetService.CheckedErrors("unavailable", 0, List.of()), null);

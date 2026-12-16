@@ -86,6 +86,23 @@ final class WorkerCorrections {
                 check.get("message").getAsString(), data);
     }
 
+    /** Recheck the latest saved revisions under the current project context before completion. */
+    void beforeCompletion(java.util.function.BiFunction<String, String, JsonObject> inspect) {
+        Map<String, JsonObject> snapshot;
+        synchronized (this) {
+            if (latest.values().stream().anyMatch(WorkerCorrections::pending)) return;
+            snapshot = new LinkedHashMap<>(latest);
+        }
+        for (var entry : snapshot.entrySet()) {
+            String path = entry.getKey();
+            String hash = entry.getValue().get("sha256").getAsString();
+            JsonObject observation = inspect.apply(path, hash);
+            synchronized (this) {
+                if (latest.get(path) == entry.getValue()) latest.put(path, observation);
+            }
+        }
+    }
+
     synchronized Optional<String> reminder() {
         if (reminded) return Optional.empty();
         ToolExecutionResult unresolved = block(false);
@@ -104,6 +121,11 @@ final class WorkerCorrections {
         JsonObject revisions = new JsonObject();
         latest.forEach((path, check) -> revisions.add(path, check.get("sha256")));
         verification.add("checked_bsl_revisions", revisions);
+        var ls = new JsonObject();
+        latest.forEach((path, check) -> {
+            if (check.has("bsl_ls")) ls.add(path, check.getAsJsonObject("bsl_ls").deepCopy());
+        });
+        if (!ls.isEmpty()) verification.add("bsl_ls_reports", ls);
         JsonArray unresolved = new JsonArray();
         latest.values().stream().filter(WorkerCorrections::pending).forEach(check -> unresolved.add(check.deepCopy()));
         if (!unresolved.isEmpty()) {

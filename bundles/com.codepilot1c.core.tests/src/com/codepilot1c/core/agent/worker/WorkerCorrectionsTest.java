@@ -21,6 +21,31 @@ import com.codepilot1c.runtime.agent.ToolCall;
 import com.google.gson.JsonObject;
 
 public class WorkerCorrectionsTest {
+    @Test public void resumedRevisionMustPassFinalInspection() {
+        var revisions = new JsonObject();
+        revisions.addProperty("src/Test.bsl", "a".repeat(64));
+        var state = new JsonObject();
+        state.add("checked_bsl_revisions", revisions);
+        var corrections = new WorkerCorrections();
+        corrections.restore(state);
+        corrections.beforeCompletion((path, hash) -> {
+            assertEquals("src/Test.bsl", path);
+            assertEquals("a".repeat(64), hash);
+            var check = new JsonObject();
+            check.addProperty("path", path);
+            check.addProperty("sha256", hash);
+            check.addProperty("kind", "source_changed");
+            check.addProperty("next_action", "reread");
+            check.addProperty("message", "Edited in another task");
+            return check;
+        });
+        assertTrue(corrections.reminder().isPresent());
+        var output = new JsonObject();
+        corrections.append(output);
+        assertFalse(output.get("complete").getAsBoolean());
+        assertTrue(output.has("unresolved_writes"));
+    }
+
     @Rule public TemporaryFolder temporary = new TemporaryFolder();
     private static final String ERROR = "Функция 'Округлить' не определена";
 

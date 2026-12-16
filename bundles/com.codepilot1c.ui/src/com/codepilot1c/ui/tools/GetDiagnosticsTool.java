@@ -8,6 +8,7 @@
 package com.codepilot1c.ui.tools;
 
 import java.util.Map;
+import com.codepilot1c.core.edt.development.TaskBslDiagnostics;
 import java.util.concurrent.CompletableFuture;
 
 import com.codepilot1c.core.logging.VibeLogger;
@@ -163,7 +164,7 @@ public class GetDiagnosticsTool implements ITool {
             default -> collector.collectFromActiveEditor(query);
         };
 
-        return resultFuture.thenApply(result -> {
+        return resultFuture.thenApplyAsync(result -> {
             if (summary != null) {
                 var grouped = DiagnosticsSummary.format(result, summary);
                 return ToolResult.success(grouped.toString(), ToolResult.ToolResultType.SEARCH_RESULTS, grouped);
@@ -172,7 +173,14 @@ public class GetDiagnosticsTool implements ITool {
             LOG.debug("get_diagnostics result: %d errors, %d warnings", //$NON-NLS-1$
                     result.errorCount(), result.warningCount());
             if (result.fileStatus() != null) {
-                return ToolResult.success(formatted, result.fileDetails());
+                var details = result.fileDetails();
+                if (TaskBslDiagnostics.enabled() && "file".equals(normalizedScope) && includeRuntimeMarkers
+                        && details.has("scope") && details.get("scope").getAsString().toLowerCase(java.util.Locale.ROOT).endsWith(".bsl")) {
+                    var report = TaskBslDiagnostics.inspect(details.get("scope").getAsString(), "");
+                    details.add("bsl_ls", report);
+                    formatted += "\n" + TaskBslDiagnostics.summary(report);
+                }
+                return ToolResult.success(formatted, details);
             }
             return ToolResult.success(formatted);
         }).exceptionally(e -> {

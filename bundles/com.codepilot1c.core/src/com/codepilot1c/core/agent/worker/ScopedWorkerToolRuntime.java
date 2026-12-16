@@ -311,7 +311,13 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
 
     @Override public List<ToolDefinition> tools() { return definitions; }
 
-    @Override public Optional<String> completionFeedback() { return corrections.reminder(); }
+    @Override public Optional<String> completionFeedback() {
+        if (com.codepilot1c.core.edt.development.TaskBslDiagnostics.enabled()) {
+            corrections.beforeCompletion((path, hash) ->
+                    com.codepilot1c.core.edt.development.WorkerBslValidation.inspect(project.getName(), path, hash));
+        }
+        return corrections.reminder();
+    }
 
     @Override public CompletionStage<ToolExecutionResult> execute(
             String name, JsonObject arguments, CancellationToken cancellation) {

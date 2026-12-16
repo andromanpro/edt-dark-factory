@@ -15,6 +15,23 @@ import com.google.gson.JsonObject;
 public class WorkerBslValidationTest {
     private static final String PATH = "src/Module.bsl";
 
+    @Test public void taskDiagnosticsRequireAnExactSuccessfulReport() {
+        var edi = observation("completed", null, "");
+        var report = new JsonObject();
+        report.addProperty("status", "unconfirmed");
+        assertEquals("validation_unavailable", TaskBslDiagnostics.combine(edi, report).get("kind").getAsString());
+        report.addProperty("status", "completed");
+        report.addProperty("sha256", "b".repeat(64));
+        report.addProperty("errors", 0);
+        report.add("diagnostics", new com.google.gson.JsonArray());
+        assertEquals("source_changed", TaskBslDiagnostics.combine(edi, report).get("kind").getAsString());
+        report.addProperty("sha256", "a".repeat(64));
+        assertEquals("validated", TaskBslDiagnostics.combine(edi, report).get("kind").getAsString());
+        report.addProperty("errors", 2);
+        assertEquals("source_diagnostics", TaskBslDiagnostics.combine(edi, report).get("kind").getAsString());
+        assertEquals("validated", edi.get("kind").getAsString());
+    }
+
     public static JsonObject observation(String status, String error, String context) {
         var errors = error == null ? List.<BslError>of() : List.of(new BslError(26, "bsl.check", "edt", error));
         return WorkerBslValidation.describe(PATH, "a".repeat(64), new CheckedErrors(status, 1, errors), () -> context);
