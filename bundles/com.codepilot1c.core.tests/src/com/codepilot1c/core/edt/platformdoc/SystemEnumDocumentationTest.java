@@ -22,7 +22,7 @@ public class SystemEnumDocumentationTest {
         p.setName(name);
         p.setReadable(true);
         p.setWritable(false);
-        var ref = McoreFactory.eINSTANCE.createTypeContainerDef();
+        var ref = McoreFactory.eINSTANCE.createTypeContainerRef();
         ref.getTypes().add(target);
         p.setTypeContainer(ref);
         owner.getContextDef().getProperties().add(p);
