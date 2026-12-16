@@ -653,6 +653,20 @@ class TestPilotWorkerTests(unittest.TestCase):
 
 
 class PackagedContractTests(unittest.TestCase):
+    def test_isolated_desktop_uses_caller_station_and_never_guesses_interactive(self):
+        spec = importlib.util.spec_from_file_location("tp_station", BASE / "testpilot/_desktop_windows.py")
+        desktop = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(desktop)
+        for station in ("WinSta0", "Service-0x0-1234$"):
+            with patch.object(desktop, "_station_name", return_value=station):
+                self.assertEqual(station + "\\Testpilot_control", desktop._owned_desktop_path("Testpilot_control"))
+        with patch.object(desktop, "_station_name", side_effect=OSError("cannot read station")):
+            with self.assertRaises(OSError):
+                desktop._owned_desktop_path("Testpilot_control")
+        for bad in ("", "Default", "WinSta0\\Default", "Testpilot_x\\Default", "Testpilot_"):
+            with self.assertRaises(ValueError):
+                desktop._owned_desktop_path(bad)
+
     def test_windows_shutdown_timeout_does_not_expose_client_arguments(self):
         desktop_spec = importlib.util.spec_from_file_location(
             "testpilot_windows", BASE / "testpilot/_desktop_windows.py")

@@ -21,7 +21,7 @@
     "_connections.py": "e6832cc31f6f1de51709b914720e46ad182f6476209f90c2a011eee1329ac2e1",
     "_context_changes.py": "369a745ee1bdf6470374d8a83da65fd483403fb8d3a45bc79b74a4c6e6265490",
     "_desktop_linux.py": "a5a2e81cfda379878084cab3f9727914ecb4ee2179c6338f96517dca68a57a0a",
-    "_desktop_windows.py": "baefc770eee246c27453fb791076d0b931b01a71994f5a0ad065e10a426074fc",
+    "_desktop_windows.py": "63f016c71994e5818d1631f79341dc37697055a2789a0c8c7b013aa77c6f4d57",
     "_field_batches.py": "eabdad18c7d248e8146709e73c62886d3866db53205ae0aa6eafa249ad1502e6",
     "_find_pages.py": "64aa9bf6b0aeaa3d69ad394b23884cabf3a23e4388acea936ff3aeb6b9ed6394",
     "_form_context.py": "4a75a12489791e5c23b29a418655acde2660536ba3bc5637d1839a142189fc7b",
@@ -53,5 +53,5 @@
     "_value_selection.py": "eaf8caa48e81f5110ee7384ff1c91ef43c9e44b85fe4a4ad475bb60139ca4748",
     "LICENSE": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
   },
-  "exposed_operations": "Only the EDT adapter allowlist. Public Python API source dependencies retained byte-for-byte."
+  "exposed_operations": "Only the EDT adapter allowlist. Local Windows fix: resolve the caller window station for each private desktop."
 }

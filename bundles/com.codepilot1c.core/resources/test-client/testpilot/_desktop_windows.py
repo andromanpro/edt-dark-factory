@@ -22,6 +22,35 @@ def _win32_errors(method):
     return call
 
 
+def _station_name():
+    """Return the process window station that owns our new private desktop."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    station = user.GetProcessWindowStation
+    station.argtypes = []
+    station.restype = wintypes.HANDLE
+    info = user.GetUserObjectInformationW
+    info.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                     ctypes.POINTER(wintypes.DWORD)]
+    info.restype = wintypes.BOOL
+    handle = station()  # borrowed handle
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    name = ctypes.create_unicode_buffer(256)
+    needed = wintypes.DWORD()
+    if not info(handle, 2, name, ctypes.sizeof(name), ctypes.byref(needed)):  # UOI_NAME
+        raise ctypes.WinError(ctypes.get_last_error())
+    if not name.value or "\\" in name.value:
+        raise OSError("Unusable window station name")
+    return name.value
+
+
+def _owned_desktop_path(desktop):
+    # A service session and an interactive session can use different window stations.
+    if not desktop.startswith("Testpilot_") or not desktop[len("Testpilot_"):].isalnum():
+        raise ValueError("Expected an owned TestPilot desktop")
+    return _station_name() + "\\" + desktop
+
+
 def _create_process(args, desktop, job):
     """Assign the job atomically at process creation, including on parent failure."""
     class StartupInfo(ctypes.Structure):
@@ -62,7 +91,7 @@ def _create_process(args, desktop, job):
             raise ctypes.WinError(ctypes.get_last_error())
         info = StartupInfoEx()
         info.startup.cb = ctypes.sizeof(info)
-        info.startup.desktop = 'WinSta0\\' + desktop
+        info.startup.desktop = _owned_desktop_path(desktop)
         info.attributes = ctypes.cast(attributes, ctypes.c_void_p)
         process = ProcessInfo()
         command = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
