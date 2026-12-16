@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse,hashlib,json,os,re,subprocess,sys,tempfile,uuid,zipfile,xml.etree.ElementTree as ET
 from validation_process import JAVA_LIMITS, JAVAC_LIMITS, run as run_process
 from artifact_inputs import bundle_source_resources, test_input_paths, validate_input_hashes
+from manifest_requirements import validate_optimize_query
 root=Path(__file__).resolve().parent.parent
 sys.stdout.reconfigure(encoding='utf-8')
 
@@ -186,6 +187,7 @@ for artifact in meta['artifacts']:
     raise AssertionError('Packaged bundle library missing: '+entry.strip())
   xml=ET.fromstring(z.read('plugin.xml'))
   if '.ui_' in artifact:
+   validate_optimize_query(xml, names)
    required={'com/codepilot1c/ui/views/ChatView.class',
              'com/codepilot1c/ui/preferences/ProvidersPreferencePage.class',
              'com/codepilot1c/ui/preferences/AccountPreferencePage.class',

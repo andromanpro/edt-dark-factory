@@ -145,6 +145,12 @@
             description="%command.explainCode.description"
             categoryId="com.codepilot1c.ui.commands.category">
         </command>
+        <command
+            id="com.codepilot1c.ui.commands.OptimizeQuery"
+            name="%command.optimizeQuery.name"
+            description="%command.optimizeQuery.description"
+            categoryId="com.codepilot1c.ui.commands.category">
+        </command>
         <command id="com.codepilot1c.ui.commands.LineHistory" name="%command.lineHistory.name"
             categoryId="com.codepilot1c.ui.commands.category"/>
         <command
@@ -204,6 +210,10 @@
         <handler
             commandId="com.codepilot1c.ui.commands.ExplainCode"
             class="com.codepilot1c.ui.handlers.ExplainCodeHandler">
+        </handler>
+        <handler
+            commandId="com.codepilot1c.ui.commands.OptimizeQuery"
+            class="com.codepilot1c.ui.handlers.OptimizeQueryHandler">
         </handler>
         <handler commandId="com.codepilot1c.ui.commands.LineHistory"
             class="com.codepilot1c.ui.handlers.LineHistoryHandler"/>
