@@ -4,8 +4,8 @@ Dark Factory основана на [EDT Agent Bridge](https://github.com/Nspecti
 
 Архитектор готовит постановку, ограничивает область правок и назначает проверки. Исполнитель работает внутри EDT или отдельным процессом. Если нужно уточнение, исполнитель возвращает вопрос и продолжает по согласованной постановке. Результат связывается с редакцией исходников и тестовой базой.
 
-- [Подключение и установка](README.md)
-- [Контекст задания](agent-bridge/WORKER-CONTEXT.md)
+- [Установка](README.md#установка) · [Руководство по функциям](docs/features.md) · [Справочник операций](docs/operations.md)
+- [Настройка исполнителя](agent-bridge/worker-setup.md) · [Контекст задания](agent-bridge/WORKER-CONTEXT.md)
 - [Доставка и проверка](agent-bridge/WORKER-DELIVERY.md)
 - [Очередь Jira](agent-bridge/jira.md) и [очередь Блатеро](agent-bridge/blatero.md)
-- [Релиз 1.4.0.20261208-workflow03](https://github.com/andromanpro/edt-dark-factory/releases/tag/v1.4.0.20261208-workflow03)
+- [Последний выпуск EDT Dark Factory](https://github.com/andromanpro/edt-dark-factory/releases/latest)

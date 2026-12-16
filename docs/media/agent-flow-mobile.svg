@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="390" height="381" viewBox="0 0 390 381" role="img" aria-labelledby="title description">
+  <title id="title">Уточнение задания между агентами и проверка в 1С</title>
+  <desc id="description">Архитектор определяет область правки. При противоречии исполнитель возвращает вопрос и варианты. Получив ответ, исполнитель обновляет тестовую базу и запускает проверки. Если подключён трекер, после технической приёмки и подготовки поставки в карточку возвращаются файл или ссылка на коммит и результаты проверок.</desc>
+  <style>
+    text{font-family:Arial,"Liberation Sans",sans-serif;text-anchor:middle}
+    .paper{fill:#f6f8fa} .border{fill:#d1d9e0} .ink{fill:#182738} .sub{fill:#3d5065} .rule{fill:#b8c5d5} .blue{fill:#1557b1} .blueBg{fill:#e4eeff} .teal{fill:#006a56} .tealBg{fill:#dcf5ed} .orange{fill:#953d00} .orangeBg{fill:#ffecd8} .bar{fill:#e8edf3}
+    @media (prefers-color-scheme:dark){.paper{fill:#101820} .border{fill:#354558} .ink{fill:#e9f1fb} .sub{fill:#b7c8dc} .rule{fill:#4b6074} .blue{fill:#90beff} .blueBg{fill:#162f53} .teal{fill:#66e1c4} .tealBg{fill:#103a35} .orange{fill:#ffb473} .orangeBg{fill:#442a1b} .bar{fill:#1c2a38}}
+  </style>
+  <rect x="0" y="0" width="390" height="381" rx="14" class="border"/>
+  <rect x="1" y="1" width="388" height="379" rx="13" class="paper"/>
+  <rect x="6" y="9" width="116" height="61" rx="9" class="blueBg"/>
+  <text x="64" y="33" font-size="15" font-weight="700" class="blue">Архитектор</text>
+  <text x="64" y="53" font-size="12.5" font-weight="400" class="sub">MCP</text>
+  <rect x="63" y="70" width="2" height="229" rx="1" class="rule"/>
+  <rect x="137" y="9" width="116" height="61" rx="9" class="tealBg"/>
+  <text x="195" y="33" font-size="15" font-weight="700" class="teal">Исполнитель</text>
+  <text x="195" y="53" font-size="12.5" font-weight="400" class="sub">1С:EDT</text>
+  <rect x="194" y="70" width="2" height="229" rx="1" class="rule"/>
+  <rect x="265" y="9" width="122" height="61" rx="9" class="orangeBg"/>
+  <text x="326" y="33" font-size="13.5" font-weight="700" class="orange">1С:Предприятие</text>
+  <text x="326" y="53" font-size="12.5" font-weight="400" class="sub">Тестовая база</text>
+  <rect x="325" y="70" width="2" height="229" rx="1" class="rule"/>
+  <circle cx="64" cy="113" r="4" class="blue"/>
+  <rect x="64" y="112" width="131" height="2" rx="1" class="blue"/>
+  <path d="M195 113 l-9 -5 v10 Z" class="blue"/>
+  <text x="129.5" y="90" font-size="13" font-weight="400" class="blue">Объекты</text>
+  <text x="129.5" y="105" font-size="13" font-weight="400" class="blue">и проверки</text>
+  <circle cx="195" cy="161" r="4" class="orange"/>
+  <rect x="64" y="160" width="131" height="2" rx="1" class="orange"/>
+  <path d="M64 161 l9 -5 v10 Z" class="orange"/>
+  <text x="129.5" y="138" font-size="13" font-weight="700" class="orange">Вопрос</text>
+  <text x="129.5" y="153" font-size="13" font-weight="700" class="orange">и варианты</text>
+  <circle cx="64" cy="208" r="4" class="blue"/>
+  <rect x="64" y="207" width="131" height="2" rx="1" class="blue"/>
+  <path d="M195 208 l-9 -5 v10 Z" class="blue"/>
+  <text x="129.5" y="185" font-size="13" font-weight="400" class="blue">Решение</text>
+  <text x="129.5" y="200" font-size="13" font-weight="400" class="blue">архитектора</text>
+  <circle cx="195" cy="229" r="4" class="teal"/>
+  <rect x="195" y="228" width="131" height="2" rx="1" class="teal"/>
+  <path d="M326 229 l-9 -5 v10 Z" class="teal"/>
+  <text x="260.5" y="206" font-size="13" font-weight="400" class="teal">Обновление</text>
+  <text x="260.5" y="221" font-size="13" font-weight="400" class="teal">и тесты</text>
+  <circle cx="326" cy="271" r="4" class="orange"/>
+  <rect x="195" y="270" width="131" height="2" rx="1" class="orange"/>
+  <path d="M195 271 l9 -5 v10 Z" class="orange"/>
+  <text x="260.5" y="248" font-size="13" font-weight="700" class="orange">Результаты</text>
+  <text x="260.5" y="263" font-size="13" font-weight="700" class="orange">проверок</text>
+  <circle cx="195" cy="292" r="4" class="teal"/>
+  <rect x="64" y="291" width="131" height="2" rx="1" class="teal"/>
+  <path d="M64 292 l9 -5 v10 Z" class="teal"/>
+  <text x="129.5" y="269" font-size="13" font-weight="400" class="teal">Правки</text>
+  <text x="129.5" y="284" font-size="13" font-weight="400" class="teal">и отчёт</text>
+  <rect x="8" y="303" width="374" height="70" rx="8" class="bar"/>
+  <text x="195" y="324" font-size="14" font-weight="700" class="ink">Если подключён трекер</text>
+  <text x="195" y="343" font-size="13" font-weight="400" class="sub">В карточку возвращаются файл или ссылка</text>
+  <text x="195" y="360" font-size="13" font-weight="400" class="sub">на коммит и результаты проверок</text>
+</svg>

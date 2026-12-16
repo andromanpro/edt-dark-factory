@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="362" viewBox="0 0 960 362" role="img" aria-labelledby="title description">
+  <title id="title">Уточнение задания между агентами и проверка в 1С</title>
+  <desc id="description">Архитектор определяет область правки. При противоречии исполнитель возвращает вопрос и варианты. Получив ответ, исполнитель обновляет тестовую базу и запускает проверки. Если подключён трекер, после технической приёмки и подготовки поставки в карточку возвращаются файл или ссылка на коммит и результаты проверок.</desc>
+  <style>
+    text{font-family:Arial,"Liberation Sans",sans-serif;text-anchor:middle}
+    .paper{fill:#f6f8fa} .border{fill:#d1d9e0} .ink{fill:#182738} .sub{fill:#3d5065} .rule{fill:#b8c5d5} .blue{fill:#1557b1} .blueBg{fill:#e4eeff} .teal{fill:#006a56} .tealBg{fill:#dcf5ed} .orange{fill:#953d00} .orangeBg{fill:#ffecd8} .bar{fill:#e8edf3}
+    @media (prefers-color-scheme:dark){.paper{fill:#101820} .border{fill:#354558} .ink{fill:#e9f1fb} .sub{fill:#b7c8dc} .rule{fill:#4b6074} .blue{fill:#90beff} .blueBg{fill:#162f53} .teal{fill:#66e1c4} .tealBg{fill:#103a35} .orange{fill:#ffb473} .orangeBg{fill:#442a1b} .bar{fill:#1c2a38}}
+  </style>
+  <rect x="0" y="0" width="960" height="362" rx="14" class="border"/>
+  <rect x="1" y="1" width="958" height="360" rx="13" class="paper"/>
+  <rect x="15" y="12" width="240" height="64" rx="9" class="blueBg"/>
+  <text x="135" y="39" font-size="22" font-weight="700" class="blue">Агент-архитектор</text>
+  <text x="135" y="61" font-size="16" font-weight="400" class="sub">Внешний агент · MCP</text>
+  <rect x="134" y="76" width="2" height="205" rx="1" class="rule"/>
+  <rect x="360" y="12" width="240" height="64" rx="9" class="tealBg"/>
+  <text x="480" y="39" font-size="22" font-weight="700" class="teal">Агент-исполнитель</text>
+  <text x="480" y="61" font-size="16" font-weight="400" class="sub">Изолированная 1С:EDT</text>
+  <rect x="479" y="76" width="2" height="205" rx="1" class="rule"/>
+  <rect x="705" y="12" width="240" height="64" rx="9" class="orangeBg"/>
+  <text x="825" y="39" font-size="22" font-weight="700" class="orange">1С:Предприятие</text>
+  <text x="825" y="61" font-size="16" font-weight="400" class="sub">Тестовая база</text>
+  <rect x="824" y="76" width="2" height="205" rx="1" class="rule"/>
+  <circle cx="135" cy="112" r="6" class="blue"/>
+  <rect x="135" y="111" width="345" height="2" rx="1" class="blue"/>
+  <path d="M480 112 l-12 -7 v14 Z" class="blue"/>
+  <text x="307.5" y="101" font-size="18" font-weight="400" class="blue">Область правки и критерии</text>
+  <circle cx="480" cy="158" r="6" class="orange"/>
+  <rect x="135" y="157" width="345" height="2" rx="1" class="orange"/>
+  <path d="M135 158 l12 -7 v14 Z" class="orange"/>
+  <text x="307.5" y="147" font-size="18" font-weight="700" class="orange">Вопрос, факты и варианты</text>
+  <circle cx="135" cy="204" r="6" class="blue"/>
+  <rect x="135" y="203" width="345" height="2" rx="1" class="blue"/>
+  <path d="M480 204 l-12 -7 v14 Z" class="blue"/>
+  <text x="307.5" y="193" font-size="18" font-weight="400" class="blue">Ответ и уточнённое задание</text>
+  <circle cx="480" cy="217" r="6" class="teal"/>
+  <rect x="480" y="216" width="345" height="2" rx="1" class="teal"/>
+  <path d="M825 217 l-12 -7 v14 Z" class="teal"/>
+  <text x="652.5" y="206" font-size="18" font-weight="400" class="teal">Обновление базы и тесты</text>
+  <circle cx="825" cy="259" r="6" class="orange"/>
+  <rect x="480" y="258" width="345" height="2" rx="1" class="orange"/>
+  <path d="M480 259 l12 -7 v14 Z" class="orange"/>
+  <text x="652.5" y="248" font-size="18" font-weight="700" class="orange">Результаты и ошибки</text>
+  <circle cx="480" cy="271" r="6" class="teal"/>
+  <rect x="135" y="270" width="345" height="2" rx="1" class="teal"/>
+  <path d="M135 271 l12 -7 v14 Z" class="teal"/>
+  <text x="307.5" y="260" font-size="18" font-weight="400" class="teal">Правки и отчёт о проверках</text>
+  <rect x="14" y="290" width="932" height="60" rx="8" class="bar"/>
+  <text x="480" y="313" font-size="16" font-weight="700" class="sub">Если подключён трекер</text>
+  <text x="480" y="337" font-size="18" font-weight="700" class="ink">В карточку возвращаются файл или ссылка на коммит и результаты проверок</text>
+</svg>
