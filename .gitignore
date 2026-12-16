@@ -26,6 +26,12 @@ skills-lock.json
 .settings/
 .DS_Store
 docs/*
+!docs/features.md
+!docs/operations.md
+!docs/media/
+docs/media/*
+!docs/media/agent-flow.svg
+!docs/media/agent-flow-mobile.svg
 !docs/release-notes/
 !docs/release-notes/**
 # Local notes
