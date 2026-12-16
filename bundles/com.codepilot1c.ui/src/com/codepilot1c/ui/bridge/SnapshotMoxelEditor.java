@@ -71,6 +71,11 @@ public final class SnapshotMoxelEditor extends MoxelEditor {
                 @Override public void finishInplaceEdit(boolean cancel){super.finishInplaceEdit(cancel);if(!isDisposed())editingStateChanged.run();}
                 @Override public void paintViewPort(ViewPort viewport,org.eclipse.swt.graphics.GC gc,org.eclipse.swt.graphics.Rectangle area,boolean buffered){super.paintViewPort(viewport,gc,area,buffered);painter.paint(viewport,gc,area);}};
             actual.addSelectionChangedListener(this);
+            // MoxelViewer disposes only its own private control. The overlay needs
+            // the same lifecycle so MoxelControl.dispose() unregisters EDT listeners.
+            parent.addDisposeListener(event -> {
+                if (!actual.isDisposed()) actual.dispose();
+            });
         }
         @Override public org.eclipse.swt.widgets.Control getControl(){return actual==null?super.getControl():actual;}
         @Override public MoxelControl getMoxelControl(){return actual==null?super.getMoxelControl():actual;}
