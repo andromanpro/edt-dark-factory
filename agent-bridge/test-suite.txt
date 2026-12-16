@@ -280,3 +280,4 @@ com.codepilot1c.core.agent.worker.WorkerCorrectionsTest
 com.codepilot1c.core.agent.worker.WorkerLimitCheckpointTest
 com.codepilot1c.core.edt.development.WorkerBslValidationTest
 com.codepilot1c.core.edt.platformdoc.PlatformNameHintsTest
+com.codepilot1c.core.edt.platformdoc.SystemEnumDocumentationTest

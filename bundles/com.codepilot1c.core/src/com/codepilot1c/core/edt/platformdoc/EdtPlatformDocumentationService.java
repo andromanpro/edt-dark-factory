@@ -221,7 +221,7 @@ public class EdtPlatformDocumentationService {
 
         ContextDef context = resolvedType.getContextDef();
         List<Method> allMethods = context != null ? new ArrayList<>(context.allMethods()) : new ArrayList<>();
-        List<Property> allProperties = context != null ? new ArrayList<>(context.allProperties()) : new ArrayList<>();
+        List<Property> allProperties = documentedProperties(resolvedType, allTypes);
 
         allMethods.sort(Comparator.comparing(m -> safeString(m.getName()), String.CASE_INSENSITIVE_ORDER));
         allProperties.sort(Comparator.comparing(p -> safeString(p.getName()), String.CASE_INSENSITIVE_ORDER));
@@ -285,6 +285,31 @@ public class EdtPlatformDocumentationService {
                 null,
                 null,
                 hints.names());
+    }
+
+    // EDT stores the scalar type (RoundMode) and its constants (EnumRoundMode)
+    // separately. Only expose values that point back to the requested scalar.
+    static List<Property> documentedProperties(Type type, List<Type> types) {
+        ContextDef context = type.getContextDef();
+        List<Property> properties = context == null ? new ArrayList<>() : new ArrayList<>(context.allProperties());
+        if (!properties.isEmpty() || !type.isSysEnum() || type.getName() == null || type.getName().isBlank()) {
+            return properties;
+        }
+        String ownerName = "Enum" + type.getName(); //$NON-NLS-1$
+        for (Type owner : types) {
+            if (!ownerName.equalsIgnoreCase(owner.getName()) || !owner.isSysEnum() || owner.getContextDef() == null) {
+                continue;
+            }
+            for (Property value : owner.getContextDef().allProperties()) {
+                if (value.isReadable() && !value.isWritable() && value.getTypes().stream().anyMatch(
+                        target -> target == type || (target instanceof Type scalar && scalar.isSysEnum()
+                                && type.getName().equalsIgnoreCase(scalar.getName())))) {
+                    properties.add(value);
+                }
+            }
+            if (!properties.isEmpty()) break;
+        }
+        return properties;
     }
 
     private TypeLookup resolveTypeLookup(List<Type> types, String query, String contains, boolean useRussian) {
