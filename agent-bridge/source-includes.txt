@@ -1307,5 +1307,6 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/workspace/WorkspaceProject
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerContextSelection.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerCorrections.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerLimitCheckpoint.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/TaskBslDiagnostics.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/development/WorkerBslValidation.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/edt/platformdoc/PlatformNameHints.java
