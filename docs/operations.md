@@ -70,7 +70,7 @@
 | Операция и параметры выбора | MCP | Назначение | Условия |
 | --- | --- | --- | --- |
 | `edt_bridge_status` | `edt.status` | Узнать версию, состояние моста и доступные части интерфейса EDT. | — |
-| `edt_ready` | `edt.status` | Проверить готовность модели проекта и зависимостей. Можно потребовать привязку, подключение или совпадение с базой. | — |
+| `edt_ready` | `edt.status` | Проверить модель проекта и её зависимости. `database=bound` проверяет привязку по UUID, `database=equal` — синхронизацию. При `database=connected` SDK сообщает только о наличии контейнера синхронизации. В этой версии `connected_verified=false`, поэтому проверка подключения остаётся заблокированной (`database_connected_not_verified`). | — |
 | `edt_session_summary` | `edt.status` | Сводка по проекту, синхронизации, отладке и выбранному запуску. | — |
 | `edt_project_create` | `edt.edit` | Создать самостоятельный проект конфигурации в свободном каталоге. Вернётся номер задания. | — |
 | `workspace_import_project` | `edt.edit` | Зарегистрировать существующий проект из каталога в рабочей области. | — |
@@ -395,9 +395,9 @@
 | `skill`, `inspect_platform_reference`, `get_diagnostics` | Материалы навыка закреплены хешами. Диагностика ограничена project, file и module. |
 | `edt_validate_request`, `create_metadata`, `add_metadata_child`, `update_metadata`, `create_form`, `mutate_form_model`, `ensure_module_artifact` | Только разрешённые объекты и выходные файлы. Валидатор принимает назначенную операцию изменения. |
 | `extension_manage`, `dcs_manage`, `edt_spreadsheet` | Для расширения только adopt и set_state с родительским проектом. Для СКД действуют назначенные цели. Для таблицы нужен Template.mxlx в metadata_outputs и хеш предпросмотра при записи. |
-| `edt_diagnostics`, `edt_update_extension`, `edt_external_build` | Пустой объект аргументов. Хост подставляет цель. Для диагностики здесь разрешена только доставка конфигурации через update_infobase. Для расширения нужна доставка native_extension. Сборка требует external_artifact_fqn. |
-| `run_yaxunit_tests` | Непустое подмножество точных имён назначенных тестов. Запуск всех тестов и произвольная смена фильтров исключены. |
-| `edt_ui_run` | Только case_name, idempotency_key и steps. Хост задаёт direct или testpilot и проверяемые условия. Эталоны поддерживает testpilot. |
+| `edt_diagnostics`, `edt_update_extension`, `edt_external_build` | Пустой объект аргументов. Цель задаёт хост. При управляемой доставке через `assignment.delivery` для основной конфигурации нужны `native_configuration`, `edt_diagnostics` с `update_infobase` и YAxUnit. Для расширения нужны `native_extension` и `edt_update_extension`. Сборка требует `external_artifact_fqn`. |
+| `run_yaxunit_tests` | Укажите непустое подмножество назначенных тестов. Произвольная смена фильтров или запуск всех тестов без отбора исключены. Для проверки уже доставленной редакции укажите `assignment.expected_delivery` и назначьте `run_yaxunit_tests` или `edt_ui_run`. Совмещать `expected_delivery` с `delivery` нельзя. |
+| `edt_ui_run` | При управляемой доставке расширения достаточно одних UI-сценариев, если `assignment.ui_execution.target=parent`, назначены сценарии и `assignment.tests=[]`. В этом случае `run_yaxunit_tests` не назначают. Аргументы вызова — `case_name`, `idempotency_key` и `steps`. Хост задаёт `direct` или `testpilot`. Эталоны поддерживает `testpilot`. |
 
 Контракт поручения, подбор контекста и продолжение после лимита описаны в [WORKER-CONTEXT.md](../agent-bridge/WORKER-CONTEXT.md). Режимы `embedded` и `external` сохраняют границы задачи. Включение одной команды не открывает остальные.
 
