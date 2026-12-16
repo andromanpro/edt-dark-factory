@@ -37,7 +37,10 @@ public class SystemEnumDocumentationTest {
         value(owner, type("Other"), "WrongType");
         value(owner, scalar, "Variable").setWritable(true);
         assertEquals(List.of(down, up), EdtPlatformDocumentationService.documentedProperties(
-                scalar, List.of(scalar, owner)));
+                scalar, name -> {
+                    assertEquals("RoundMode", name);
+                    return List.of(value(type("Globals"), owner, name));
+                }));
     }
 
     @Test public void leavesOrdinaryTypesAndExistingPropertiesAlone() {
@@ -45,10 +48,10 @@ public class SystemEnumDocumentationTest {
         var owner = type("EnumItem");
         value(owner, scalar, "Extra");
         scalar.setSysEnum(false);
-        assertTrue(EdtPlatformDocumentationService.documentedProperties(scalar, List.of(owner)).isEmpty());
+        assertTrue(EdtPlatformDocumentationService.documentedProperties(scalar, name -> { throw new AssertionError(name); }).isEmpty());
         scalar.setSysEnum(true);
         var original = value(scalar, scalar, "Existing");
-        assertEquals(List.of(original), EdtPlatformDocumentationService.documentedProperties(scalar, List.of(owner)));
+        assertEquals(List.of(original), EdtPlatformDocumentationService.documentedProperties(scalar, name -> { throw new AssertionError(name); }));
     }
 
     @Test public void doesNotInferValuesFromSimilarNamesOrOtherEnumerations() {
@@ -57,6 +60,8 @@ public class SystemEnumDocumentationTest {
         value(other, scalar, "LooksLikeAConstant");
         var owner = type("EnumRoundMode");
         value(owner, type("Other"), "Another");
-        assertTrue(EdtPlatformDocumentationService.documentedProperties(scalar, List.of(other, owner)).isEmpty());
+        assertTrue(EdtPlatformDocumentationService.documentedProperties(scalar, name -> List.of(
+                value(type("Globals"), other, "RoundModeExtra"),
+                value(type("Globals"), owner, "RoundMode"))).isEmpty());
     }
 }

@@ -72,7 +72,7 @@ public class EdtPlatformDocumentationService {
                 return collectGlobalDocumentation(project, request);
             }
             List<Type> allTypes = collectAllTypes(project);
-            return doCollect(allTypes, request);
+            return doCollect(project, allTypes, request);
         } catch (PlatformDocumentationException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -166,7 +166,7 @@ public class EdtPlatformDocumentationService {
         return modelManager.executeReadOnlyTask(project, this::findAllTypesFromTransaction);
     }
 
-    private PlatformDocumentationResult doCollect(List<Type> allTypes, PlatformDocumentationRequest request) {
+    private PlatformDocumentationResult doCollect(IProject project, List<Type> allTypes, PlatformDocumentationRequest request) {
         if (allTypes.isEmpty()) {
             throw new PlatformDocumentationException(
                     PlatformDocumentationErrorCode.EDT_SERVICE_UNAVAILABLE,
@@ -221,7 +221,7 @@ public class EdtPlatformDocumentationService {
 
         ContextDef context = resolvedType.getContextDef();
         List<Method> allMethods = context != null ? new ArrayList<>(context.allMethods()) : new ArrayList<>();
-        List<Property> allProperties = documentedProperties(resolvedType, allTypes);
+        List<Property> allProperties = documentedProperties(project, resolvedType);
 
         allMethods.sort(Comparator.comparing(m -> safeString(m.getName()), String.CASE_INSENSITIVE_ORDER));
         allProperties.sort(Comparator.comparing(p -> safeString(p.getName()), String.CASE_INSENSITIVE_ORDER));
@@ -287,27 +287,35 @@ public class EdtPlatformDocumentationService {
                 hints.names());
     }
 
-    // EDT stores the scalar type (RoundMode) and its constants (EnumRoundMode)
-    // separately. Only expose values that point back to the requested scalar.
-    static List<Property> documentedProperties(Type type, List<Type> types) {
+    // The type index contains the scalar. Its namesake in the global property
+    // index points to the object that owns its constants (SystemEnums.type).
+    private List<Property> documentedProperties(IProject project, Type type) {
+        return documentedProperties(type, name -> {
+            Version version = gateway.resolvePlatformVersion(project);
+            return exactGlobalMembers(version, resolveResourceSet(project), name,
+                    McorePackage.Literals.PROPERTY, Property.class, Property::getName, Property::getNameRu);
+        });
+    }
+
+    static List<Property> documentedProperties(Type type, Function<String, List<Property>> globalProperties) {
         ContextDef context = type.getContextDef();
         List<Property> properties = context == null ? new ArrayList<>() : new ArrayList<>(context.allProperties());
         if (!properties.isEmpty() || !type.isSysEnum() || type.getName() == null || type.getName().isBlank()) {
             return properties;
         }
-        String ownerName = "Enum" + type.getName(); //$NON-NLS-1$
-        for (Type owner : types) {
-            if (!ownerName.equalsIgnoreCase(owner.getName()) || !owner.isSysEnum() || owner.getContextDef() == null) {
-                continue;
-            }
-            for (Property value : owner.getContextDef().allProperties()) {
-                if (value.isReadable() && !value.isWritable() && value.getTypes().stream().anyMatch(
-                        target -> target == type || (target instanceof Type scalar && scalar.isSysEnum()
-                                && type.getName().equalsIgnoreCase(scalar.getName())))) {
-                    properties.add(value);
+        for (Property global : globalProperties.apply(type.getName())) {
+            if (!type.getName().equalsIgnoreCase(global.getName()) || !global.isReadable()) continue;
+            for (TypeItem item : global.getTypes()) {
+                if (!(item instanceof Type owner) || !owner.isSysEnum() || owner.getContextDef() == null) continue;
+                for (Property value : owner.getContextDef().allProperties()) {
+                    if (value.isReadable() && !value.isWritable() && value.getTypes().stream().anyMatch(
+                            target -> target == type || (target instanceof Type scalar && scalar.isSysEnum()
+                                    && type.getName().equalsIgnoreCase(scalar.getName())))) {
+                        properties.add(value);
+                    }
                 }
+                if (!properties.isEmpty()) return properties;
             }
-            if (!properties.isEmpty()) break;
         }
         return properties;
     }
