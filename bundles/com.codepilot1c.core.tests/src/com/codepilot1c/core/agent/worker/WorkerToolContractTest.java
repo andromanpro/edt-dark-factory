@@ -108,6 +108,61 @@ public class WorkerToolContractTest {
         assertEquals(1, probe.base.dispatches.get());
     }
 
+    @Test public void diagnosticFileScopeExplainsMissingPathWithoutDisclosingOtherFiles() throws Exception {
+        Probe probe = new Probe(new GetDiagnosticsTool());
+        for (String scope : java.util.List.of("file", "module")) {
+            var missing = probe.call(args("scope", scope));
+            assertTrue(missing.error());
+            assertEquals("WORKER_DIAGNOSTIC_PATH_REQUIRED", missing.code());
+            assertTrue(missing.message().contains("path"));
+            assertTrue(missing.message().contains("src/Module.bsl"));
+            JsonObject outside = args("scope", scope);
+            outside.addProperty("path", "src/Hidden.bsl");
+            var denied = probe.call(outside);
+            assertEquals("WORKER_SCOPE_DENIED", denied.code());
+            assertFalse(denied.message().contains("Hidden"));
+        }
+        assertEquals(0, probe.base.dispatches.get());
+        assertFalse(probe.call(args("scope","project")).error());
+        assertEquals(1, probe.base.dispatches.get());
+    }
+
+    @Test public void missingPathGuardCountsTurnsAndResetsAfterProgress() {
+        var g = new WorkerStepGuide(12, true, true);
+        var bad = com.codepilot1c.runtime.agent.ToolExecutionResult.failure("WORKER_DIAGNOSTIC_PATH_REQUIRED", "path");
+        var missing = args("scope","file");
+        for (int i = 0; i < 3; i++) g.observe(1,"get_diagnostics",missing,bad);
+        assertFalse(g.repeatedMissingPath(2, "get_diagnostics", missing));
+        assertTrue(g.observe(2,"get_diagnostics",missing,bad).message().contains("10 из 12"));
+        assertTrue(g.repeatedMissingPath(3, "get_diagnostics", missing));
+        assertFalse(g.repeatedMissingPath(3, "get_diagnostics", args("scope","project")));
+        assertFalse(g.repeatedMissingPath(3, "read_file", missing));
+        var correct = args("scope","file");
+        correct.addProperty("path","src/Module.bsl");
+        assertFalse(g.repeatedMissingPath(3,"get_diagnostics",correct));
+        g.observe(3,"get_diagnostics",correct,com.codepilot1c.runtime.agent.ToolExecutionResult.success(null));
+        assertFalse(g.repeatedMissingPath(4,"get_diagnostics",missing));
+        ArchitectQuestionTool.validate(WorkerStepGuide.diagnosticQuestion());
+        var restricted = new WorkerStepGuide(4, false, false);
+        restricted.observe(1,"get_diagnostics",missing,bad);
+        restricted.observe(2,"get_diagnostics",missing,bad);
+        assertFalse(restricted.repeatedMissingPath(3,"get_diagnostics",missing));
+    }
+
+    @Test public void searchRemindersRetainToolDataAndDoNotRestrictLookups() {
+        var g = new WorkerStepGuide(12, true, true);
+        var data = args("name","Окр");
+        var result = com.codepilot1c.runtime.agent.ToolExecutionResult.success(data);
+        var first = g.observe(1,"inspect_platform_reference",data,result);
+        assertFalse(first.message().contains("передайте решение"));
+        var second = g.observe(2,"inspect_platform_reference",data,result);
+        assertTrue(second.message().contains("передайте решение"));
+        assertFalse(second.error());
+        assertEquals(result.data(),second.data());
+        assertSame(result,g.observe(3,"write_file",data,result));
+        assertFalse(g.observe(4,"inspect_platform_reference",data,result).message().contains("передайте решение"));
+    }
+
     @Test public void diagnosticsPublishesAndUsesAssignedProjectDefaults() throws Exception {
         Probe probe = new Probe(new GetDiagnosticsTool());
         assertSurface(probe.definition(), "scope path file project_name object severity max_items wait_ms include_runtime_markers format group_by max_groups check_ids module_paths", "");

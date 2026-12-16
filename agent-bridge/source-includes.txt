@@ -91,6 +91,7 @@ bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerContext
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerDeliveryCoordinator.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerExternalSessions.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerService.java
+bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerStepGuide.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/agent/worker/WorkerTestEvidence.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/backend/BackendConfig.java
 bundles/com.codepilot1c.core/src/com/codepilot1c/core/backend/BackendException.java

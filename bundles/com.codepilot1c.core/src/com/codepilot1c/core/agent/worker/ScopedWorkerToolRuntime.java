@@ -347,6 +347,16 @@ public final class ScopedWorkerToolRuntime implements ToolRuntime {
                         "Deliver the assigned changes through the assigned native delivery tool before running tests."));
             }
             if ("edt_ui_run".equals(name)) uiTool.expectedDelivery(verification.expectedDelivery(),project.getName());
+            if ("get_diagnostics".equals(name) && arguments.has("scope")
+                    && arguments.get("scope").isJsonPrimitive()
+                    && Set.of("file", "module").contains(arguments.get("scope").getAsString())
+                    && !arguments.has("path") && !arguments.has("file")
+                    && (!arguments.has("project_name") || arguments.get("project_name").isJsonPrimitive()
+                            && project.getName().equals(arguments.get("project_name").getAsString()))) {
+                return CompletableFuture.completedFuture(ToolExecutionResult.failure("WORKER_DIAGNOSTIC_PATH_REQUIRED",
+                        "Для scope=file или module укажите path или file." + task.diagnosticHint()
+                        + " Для всего назначенного проекта используйте scope=project."));
+            }
             safe = scope(name, new Gson().fromJson(arguments, new TypeToken<Map<String, Object>>() { }.getType()));
             boolean editing = FILE_WRITE_TOOLS.contains(name) || WorkerSemanticAccess.isMutation(name, safe);
             if (editing || DELIVERY_TOOLS.contains(name)

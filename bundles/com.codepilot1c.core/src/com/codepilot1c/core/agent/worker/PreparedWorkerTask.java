@@ -247,6 +247,10 @@ public final class PreparedWorkerTask {
                     + " and verify the signature, version and execution context. For form attributes verify the owner"
                     + " in the assigned form, and for extension handlers verify the parent method and annotation.";
         }
+        if (specification.has("max_steps") && specification.get("max_steps").isJsonPrimitive()) {
+            instructions += " Лимит ответов модели на попытку: " + specification.get("max_steps").getAsInt()
+                    + ". Каждый ответ с вызовами инструментов расходует один шаг. Учитывайте время на проверку и исправления.";
+        }
         String prompt = text(specification, "task");
         if (selectedContext != null) {
             prompt += selectedContext.isEmpty()
@@ -310,6 +314,14 @@ public final class PreparedWorkerTask {
     public Set<String> tests() { return Set.copyOf(tests); }
     public Map<String, Integer> testExecution() { return Map.copyOf(testExecution); }
     public Path parent() { return evidence.parent(); }
+    String diagnosticHint() {
+        var choices = readable.stream().filter(file -> file.startsWith(project))
+                .map(project::relativize).map(Path::toString).map(s -> s.replace('\\', '/'))
+                .filter(s -> s.endsWith(".bsl")).sorted().limit(2).toList();
+        return choices.size() == 1 ? " Пример назначенного пути: " + choices.get(0) + "."
+                : " Выберите путь из read_files.";
+    }
+
     public Set<Path> writableFiles() { return Set.copyOf(writable); }
     Set<Path> initiallyAbsentWritableFiles() { return initiallyAbsentWritable; }
     JsonObject resumedEvidence() { return resumedEvidence.deepCopy(); }

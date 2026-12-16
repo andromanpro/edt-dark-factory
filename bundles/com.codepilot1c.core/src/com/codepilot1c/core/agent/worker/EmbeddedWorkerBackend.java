@@ -175,7 +175,7 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
                     if (!names.add(definition.name())) throw new IllegalArgumentException("Duplicate worker tool");
                 }
                 if (!names.equals(task.tools())) throw new IllegalArgumentException("Worker catalog differs from assignment");
-                runtime = new AgentRuntime(this::completeModel, new TrackedTools(),
+                runtime = new AgentRuntime(this::completeModel, new TrackedTools(steps, task),
                         new AgentRunConfig(steps, Duration.ofMillis(timeout)));
                 AgentRequest request = task.request(id, specification);
                 runtime.run(request, cancellation).whenComplete((value, failure) ->
@@ -300,6 +300,13 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
         }
 
         private final class TrackedTools implements ToolRuntime {
+            private final WorkerStepGuide guidance;
+
+            TrackedTools(int steps, PreparedWorkerTask task) {
+                guidance = new WorkerStepGuide(steps, task.tools().contains("write_file") || task.tools().contains("edit_file"),
+                        task.tools().contains("ask_architect"));
+            }
+
             @Override public List<ToolDefinition> tools() { return session.tools().tools(); }
 
             @Override public java.util.Optional<String> completionFeedback() {
@@ -309,7 +316,9 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
             @Override public CompletionStage<ToolExecutionResult> execute(
                     String name, JsonObject arguments, CancellationToken token) {
                 CompletableFuture<Void> settled = new CompletableFuture<>();
+                final int turn;
                 synchronized (Job.this) {
+                    turn = modelCalls;
                     if (toolAdmissionClosed || token.isCancelled()) {
                         return CompletableFuture.completedFuture(ToolExecutionResult.failure("WORKER_CANCELLED", "Worker cancelled"));
                     }
@@ -320,7 +329,14 @@ public final class EmbeddedWorkerBackend implements WorkerBackend {
                 CompletableFuture<ToolExecutionResult> exposed = new CompletableFuture<>();
                 final CompletionStage<ToolExecutionResult> actual;
                 try {
-                    actual = Objects.requireNonNull(session.tools().execute(name, arguments, token));
+                    // An invalid read must never consume the whole attempt or grant access to another file.
+                    if (guidance.repeatedMissingPath(turn, name, arguments)) {
+                        actual = Objects.requireNonNull(session.tools().execute(
+                                "ask_architect", WorkerStepGuide.diagnosticQuestion(), token));
+                    } else {
+                        actual = Objects.requireNonNull(session.tools().execute(name, arguments, token))
+                                .thenApply(result -> guidance.observe(turn, name, arguments, result));
+                    }
                 } catch (RuntimeException failure) {
                     toolFinished(settled, beginning);
                     return CompletableFuture.failedFuture(failure);
