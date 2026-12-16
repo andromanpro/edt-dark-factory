@@ -10,7 +10,7 @@ import com._1c.g5.v8.dt.compare.model.*;
 import com._1c.g5.v8.dt.compare.merge.*;
 import org.eclipse.core.runtime.*;
 
-/** Guarded adapter for EDT 28: same participant indexes preserve native EClass caches.
+/** Guarded adapter for EDT compare 28/29: same participant indexes preserve native EClass caches.
  * All unrelated behavior is delegated. Actual writes are native postponed operations.
  */
 public final class SpreadsheetMergeBridge {
@@ -18,28 +18,77 @@ public final class SpreadsheetMergeBridge {
     private static final Map<IComparisonSession,Set<Long>> DIRTY=Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<IComparisonParticipant,IComparisonParticipant> WRAPPED=new IdentityHashMap<>();
     private static List<IComparisonParticipant> participants;
-    private static String failure;
+    private static final String SOLID_PARTICIPANT =
+            "com._1c.g5.v8.dt.internal.compare.SolidResourceComparisonParticipant";
     record Saved(String resultHash,Map<String,String> sides) {}
     private SpreadsheetMergeBridge() {}
+
+    // The proxy dispatches by method name and argument position. Check the actual SDK
+    // before installing any proxies, including overloads that would enter the same branch.
+    static void verifyContract(int major, Class<?> participant) {
+        if (major == 28) return; // Keep the existing SDK 28 adapter.
+        if (major != 29) throw new IllegalStateException("Unsupported compare SDK major " + major);
+        requireCallback(participant, "supportsCustomMerging", boolean.class, ComparisonNode.class, IComparisonSession.class);
+        requireCallback(participant, "validateMerge", void.class,
+                IMergeSession.class, ComparisonContext.class, ComparisonNode.class, List.class);
+        requireCallback(participant, "merge", IStatus.class,
+                TopComparisonNode.class, MergeContext.class, IProgressMonitor.class);
+        for (String name : List.of("saveCustomSettings", "restoreCustomSettings")) {
+            requireCallback(participant, name, void.class,
+                    ComparisonNode.class, SerializableMergeSettings.class, IComparisonSession.class);
+        }
+    }
+
+    private static void requireCallback(Class<?> type, String name, Class<?> result, Class<?>... parameters) {
+        var matches = Arrays.stream(type.getMethods()).filter(m -> m.getName().equals(name)).toList();
+        if (matches.size() != 1 || matches.get(0).getReturnType() != result
+                || Modifier.isStatic(matches.get(0).getModifiers())
+                || !Arrays.equals(matches.get(0).getParameterTypes(), parameters)) {
+            throw new IllegalStateException("Incompatible compare participant callback: " + name);
+        }
+    }
+
     public static synchronized void install() {
         if(participants!=null)return;
         try {
             var bundle=Platform.getBundle("com._1c.g5.v8.dt.compare");
-            if(bundle==null || bundle.getVersion().getMajor()!=28)throw new IllegalStateException("Supported compare SDK major is 28");
+            if(bundle==null)throw new IllegalStateException("EDT compare bundle unavailable");
+            verifyContract(bundle.getVersion().getMajor(), IComparisonParticipant.class);
             var manager=EdtComparisonService.manager();
             if(manager.hasActiveComparison())throw new IllegalStateException("Wait for active comparison to finish");
             if(!manager.getClass().getName().equals("com._1c.g5.v8.dt.internal.compare.ComparisonManager"))throw new IllegalStateException("Unknown comparison manager");
-            var field=manager.getClass().getDeclaredField("participants");field.setAccessible(true);
+            var field=manager.getClass().getDeclaredField("participants");
+            if (Modifier.isStatic(field.getModifiers()) || !List.class.isAssignableFrom(field.getType()))
+                throw new IllegalStateException("Unknown comparison participant storage");
+            field.setAccessible(true);
             @SuppressWarnings("unchecked") var list=(List<IComparisonParticipant>)field.get(manager);
-            if(list.stream().noneMatch(p->p.getClass().getName().contains(".SolidResourceComparisonParticipant")))throw new IllegalStateException("Native resource participant missing");
+            if(list.stream().noneMatch(p->p.getClass().getName().equals(SOLID_PARTICIPANT)))throw new IllegalStateException("Native resource participant missing");
             var replacements=new ArrayList<IComparisonParticipant>();
             for(var original:list) {
                 var wrapper=(IComparisonParticipant)Proxy.newProxyInstance(original.getClass().getClassLoader(),participantInterfaces(original),(proxy,method,args)->dispatch(original,method,args));
                 replacements.add(wrapper);WRAPPED.put(wrapper,original);
             }
-            for(int i=0;i<list.size();i++)list.set(i,replacements.get(i));
-            participants=list;failure=null;
-        }catch(ReflectiveOperationException|RuntimeException e){WRAPPED.clear();failure=e.toString();throw new IllegalStateException("Spreadsheet merge integration unavailable: "+failure,e);}
+            if(manager.hasActiveComparison())throw new IllegalStateException("Wait for active comparison to finish");
+            replaceParticipants(list, replacements);
+            participants=list;
+        }catch(ReflectiveOperationException|RuntimeException e){WRAPPED.clear();throw new IllegalStateException("Spreadsheet merge integration unavailable: "+e,e);}
+    }
+
+    static <T> void replaceParticipants(List<T> target, List<T> replacements) {
+        if (target.size() != replacements.size()) throw new IllegalStateException("Compare participant count changed");
+        var previous = List.copyOf(target);
+        int changed = 0;
+        try {
+            for (; changed < previous.size(); changed++) target.set(changed, replacements.get(changed));
+        } catch (RuntimeException error) {
+            // Restore every replaced slot if the manager refused one of the later writes.
+            while (changed > 0) {
+                changed--;
+                try { target.set(changed, previous.get(changed)); }
+                catch (RuntimeException rollback) { error.addSuppressed(rollback); }
+            }
+            throw error;
+        }
     }
     public static synchronized void shutdown() {
         if(participants!=null)for(int i=0;i<participants.size();i++){var original=WRAPPED.get(participants.get(i));if(original!=null)participants.set(i,original);}
@@ -112,7 +161,7 @@ public final class SpreadsheetMergeBridge {
             var session=((IMergeSession)args[0]).getComparisonSession();var node=(ComparisonNode)args[2];
             @SuppressWarnings("unchecked") var problems=(List<MergeValidationProblem>)args[3];
             if(dirty(session)){problems.add(new MergeValidationProblem(node,"Save or discard the unsaved spreadsheet result"));return null;}
-            if(original.getClass().getName().contains(".SolidResourceComparisonParticipant")) {
+            if(original.getClass().getName().equals(SOLID_PARTICIPANT)) {
                 var context=(ComparisonContext)args[1];var queue=new ArrayDeque<ComparisonNode>();queue.add(node);int seen=0;
                 while(!queue.isEmpty()) {
                     var next=session.getNode(context,queue.remove().bmGetId());if(++seen>100000)throw new IllegalStateException("Comparison exceeds spreadsheet validation limit");

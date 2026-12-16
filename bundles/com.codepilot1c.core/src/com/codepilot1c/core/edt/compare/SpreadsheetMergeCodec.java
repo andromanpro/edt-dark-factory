@@ -29,7 +29,8 @@ public final class SpreadsheetMergeCodec {
         byte[] bytes=xml.getBytes(StandardCharsets.UTF_8);
         if(bytes.length>MAX_BYTES)throw new IllegalArgumentException("Spreadsheet exceeds 2 MiB");
         try {
-            var f=DocumentBuilderFactory.newInstance();f.setNamespaceAware(true);
+            // Eclipse can expose a third-party JAXP provider without the external-access controls.
+            var f=DocumentBuilderFactory.newDefaultInstance();f.setNamespaceAware(true);
             f.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true);
             f.setFeature("http://xml.org/sax/features/external-general-entities",false);
             f.setFeature("http://xml.org/sax/features/external-parameter-entities",false);
